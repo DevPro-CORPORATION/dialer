@@ -55,13 +55,11 @@ jobs:
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > android/app/release.jks
-            cat <<EOF >> android/gradle.properties
-          MYAPP_RELEASE_STORE_FILE=release.jks
-          MYAPP_RELEASE_KEY_ALIAS=${KEY_ALIAS}
-          MYAPP_RELEASE_STORE_PASSWORD=${KEYSTORE_PASS}
-          MYAPP_RELEASE_KEY_PASSWORD=${KEY_PASS}
-          EOF
+            KEYSTORE_PATH="$PWD/android/app/release.jks"
+            echo "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+            test -s "$KEYSTORE_PATH"
+            printf '\nMYAPP_RELEASE_STORE_FILE=%s\nMYAPP_RELEASE_KEY_ALIAS=%s\nMYAPP_RELEASE_STORE_PASSWORD=%s\nMYAPP_RELEASE_KEY_PASSWORD=%s\n' \
+              "$KEYSTORE_PATH" "$KEY_ALIAS" "$KEYSTORE_PASS" "$KEY_PASS" >> android/gradle.properties
             node -e '
               const fs = require("fs");
               const p = "android/app/build.gradle";
@@ -69,12 +67,10 @@ jobs:
               if (!g.includes("MYAPP_RELEASE_STORE_FILE")) {
                 const block = `
                   release {
-                    if (project.hasProperty("MYAPP_RELEASE_STORE_FILE")) {
-                      storeFile file(MYAPP_RELEASE_STORE_FILE)
-                      storePassword MYAPP_RELEASE_STORE_PASSWORD
-                      keyAlias MYAPP_RELEASE_KEY_ALIAS
-                      keyPassword MYAPP_RELEASE_KEY_PASSWORD
-                    }
+                    storeFile file(findProperty("MYAPP_RELEASE_STORE_FILE"))
+                    storePassword findProperty("MYAPP_RELEASE_STORE_PASSWORD")
+                    keyAlias findProperty("MYAPP_RELEASE_KEY_ALIAS")
+                    keyPassword findProperty("MYAPP_RELEASE_KEY_PASSWORD")
                   }`;
                 g = g.replace(/signingConfigs\s*\{/, "signingConfigs {" + block);
                 g = g.replace(
@@ -84,11 +80,28 @@ jobs:
                 fs.writeFileSync(p, g, "utf8");
               }
             '
+            echo "HAS_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
           fi
 
       - name: Build Android release APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon
+        env:
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ "$HAS_RELEASE_SIGNING" = "true" ]; then
+            KEYSTORE_PATH="$PWD/app/release.jks"
+            ./gradlew assembleRelease --no-daemon \
+              -PMYAPP_RELEASE_STORE_FILE="$KEYSTORE_PATH" \
+              -PMYAPP_RELEASE_KEY_ALIAS="$KEY_ALIAS" \
+              -PMYAPP_RELEASE_STORE_PASSWORD="$KEYSTORE_PASS" \
+              -PMYAPP_RELEASE_KEY_PASSWORD="$KEY_PASS"
+          else
+            ./gradlew assembleRelease --no-daemon
+          fi
 
       - name: Package APK & SHA-256
         id: pack
