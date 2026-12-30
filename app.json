@@ -2,7 +2,7 @@
   "expo": {
     "name": "DevPro Dialer",
     "slug": "devpro-dialer",
-    "version": "1.0.14",
+    "version": "1.0.15",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#000000",
@@ -32,9 +32,16 @@
       "permissions": [
         "INTERNET",
         "RECORD_AUDIO",
+        "CAMERA",
+        "READ_CONTACTS",
+        "READ_CALL_LOG",
+        "READ_PHONE_STATE",
         "CALL_PHONE",
         "POST_NOTIFICATIONS",
+        "SYSTEM_ALERT_WINDOW",
+        "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
         "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_MICROPHONE",
         "FOREGROUND_SERVICE_MEDIA_PROJECTION",
         "REQUEST_INSTALL_PACKAGES"
       ]

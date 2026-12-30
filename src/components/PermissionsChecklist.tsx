@@ -12,15 +12,17 @@ import {
 import { Colors } from "../theme";
 
 type PermKey =
-  | "audio"
-  | "camera"
+  | "contacts"
+  | "callLog"
   | "phone"
   | "phoneState"
+  | "audio"
+  | "camera"
   | "notifications"
-  | "battery"
+  | "defaultDialer"
   | "overlay"
+  | "battery"
   | "installUnknown"
-  | "accessibility"
   | "mediaProjection";
 type PermStatus = "granted" | "denied" | "needs_settings" | "prompt_required" | "unsupported";
 
@@ -30,7 +32,6 @@ interface PermRow {
   desc: string;
   status: PermStatus;
   kind: "runtime" | "special";
-  settingsUrl?: string;
 }
 
 export function PermissionsChecklist() {
@@ -39,28 +40,18 @@ export function PermissionsChecklist() {
   const refresh = useCallback(async () => {
     if (Platform.OS !== "android") {
       setRows([
-        {
-          key: "audio",
-          label: "Microphone (VoIP Calls)",
-          desc: "Declared in Info.plist; iOS prompts on first call.",
-          status: "prompt_required",
-          kind: "runtime",
-        },
-        {
-          key: "mediaProjection",
-          label: "Background Screen Control",
-          desc: "Unsupported on iOS due to OS sandbox limits. Outbound Broadcast only.",
-          status: "unsupported",
-          kind: "special",
-        },
+        { key: "audio", label: "Microphone (VoIP Calls)", desc: "Declared in Info.plist; prompts on first call.", status: "prompt_required", kind: "runtime" },
+        { key: "mediaProjection", label: "Background Screen Control", desc: "Unsupported on iOS due to OS sandbox.", status: "unsupported", kind: "special" },
       ]);
       return;
     }
 
-    const audio = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
-    const camera = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.CAMERA);
+    const contacts = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_CONTACTS);
+    const callLog = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_CALL_LOG);
     const phone = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.CALL_PHONE);
     const phoneState = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE);
+    const audio = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+    const camera = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.CAMERA);
     let notif = true;
     const sdkInt = typeof Platform.Version === "number" ? Platform.Version : Number(Platform.Version);
     if (sdkInt >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
@@ -68,16 +59,18 @@ export function PermissionsChecklist() {
     }
 
     setRows([
-      { key: "audio", label: "Microphone", desc: "VoIP Opus voice calls.", status: audio ? "granted" : "denied", kind: "runtime" },
-      { key: "camera", label: "Camera", desc: "Optional video calls.", status: camera ? "granted" : "denied", kind: "runtime" },
-      { key: "phone", label: "Phone Calls", desc: "Place calls directly from dialpad.", status: phone ? "granted" : "denied", kind: "runtime" },
-      { key: "phoneState", label: "Phone State", desc: "Call state tracking.", status: phoneState ? "granted" : "denied", kind: "runtime" },
-      { key: "notifications", label: "Notifications", desc: "Visible foreground service & call alerts.", status: notif ? "granted" : "denied", kind: "runtime" },
-      { key: "battery", label: "Unrestricted Battery", desc: "Keeps call socket alive on lock screen.", status: "needs_settings", kind: "special" },
+      { key: "contacts", label: "Contacts (READ_CONTACTS)", desc: "Sync names & T9 search.", status: contacts ? "granted" : "denied", kind: "runtime" },
+      { key: "callLog", label: "Call Log (READ_CALL_LOG)", desc: "Show Recents & missed count.", status: callLog ? "granted" : "denied", kind: "runtime" },
+      { key: "phone", label: "Phone Calls (CALL_PHONE)", desc: "Place calls directly from dialpad.", status: phone ? "granted" : "denied", kind: "runtime" },
+      { key: "phoneState", label: "Phone State (READ_PHONE_STATE)", desc: "Track call/SIM state.", status: phoneState ? "granted" : "denied", kind: "runtime" },
+      { key: "audio", label: "Microphone (RECORD_AUDIO)", desc: "VoIP Opus voice calls.", status: audio ? "granted" : "denied", kind: "runtime" },
+      { key: "camera", label: "Camera (CAMERA)", desc: "Optional video calls.", status: camera ? "granted" : "denied", kind: "runtime" },
+      { key: "notifications", label: "Notifications (POST_NOTIFICATIONS)", desc: "Foreground call & session alerts.", status: notif ? "granted" : "denied", kind: "runtime" },
+      { key: "defaultDialer", label: "Default Dialer (ROLE_DIALER)", desc: "Set as system Phone app in Default Apps.", status: "needs_settings", kind: "special" },
       { key: "overlay", label: "Display Over Other Apps", desc: "Full-screen incoming call UI.", status: "needs_settings", kind: "special" },
-      { key: "installUnknown", label: "Install Unknown Apps", desc: "Required for signed in-app APK updates.", status: "needs_settings", kind: "special" },
-      { key: "accessibility", label: "Accessibility Service", desc: "Only needed on VOIP Agent for touch control.", status: "needs_settings", kind: "special" },
-      { key: "mediaProjection", label: "Screen Share (MediaProjection)", desc: "Prompts OS confirmation per foreground session.", status: "prompt_required", kind: "special" },
+      { key: "battery", label: "Unrestricted Battery", desc: "Keeps call socket alive on lock screen.", status: "needs_settings", kind: "special" },
+      { key: "installUnknown", label: "Install Unknown Apps", desc: "Signed in-app APK updates.", status: "needs_settings", kind: "special" },
+      { key: "mediaProjection", label: "Screen Share (MediaProjection)", desc: "Prompts OS confirmation per session.", status: "prompt_required", kind: "special" },
     ]);
   }, []);
 
@@ -89,41 +82,33 @@ export function PermissionsChecklist() {
     return () => sub.remove();
   }, [refresh]);
 
-  const grantAllRemaining = async () => {
+  const requestRuntimeKey = async (key: PermKey) => {
+    if (Platform.OS !== "android") return;
+    const map: Record<string, typeof PermissionsAndroid.PERMISSIONS[keyof typeof PermissionsAndroid.PERMISSIONS]> = {
+      contacts: PermissionsAndroid.PERMISSIONS.READ_CONTACTS,
+      callLog: PermissionsAndroid.PERMISSIONS.READ_CALL_LOG,
+      phone: PermissionsAndroid.PERMISSIONS.CALL_PHONE,
+      phoneState: PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE,
+      audio: PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+      camera: PermissionsAndroid.PERMISSIONS.CAMERA,
+      notifications: PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+    };
+    const perm = map[key];
+    if (perm) await PermissionsAndroid.request(perm);
+    refresh();
+  };
+
+  const grantNextMissing = async () => {
     if (Platform.OS !== "android") {
       Linking.openSettings();
       return;
     }
-    const sdkInt = typeof Platform.Version === "number" ? Platform.Version : Number(Platform.Version);
-    const toRequest: Array<typeof PermissionsAndroid.PERMISSIONS[keyof typeof PermissionsAndroid.PERMISSIONS]> = [
-      PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
-      PermissionsAndroid.PERMISSIONS.CAMERA,
-      PermissionsAndroid.PERMISSIONS.CALL_PHONE,
-      PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE,
-    ];
-    if (sdkInt >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
-      toRequest.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
-    }
-    await PermissionsAndroid.requestMultiple(toRequest);
-    refresh();
-  };
-
-  const handleRowAction = async (r: PermRow) => {
-    if (r.kind === "special") {
-      Linking.openSettings();
+    const nextRuntime = rows.find((r) => r.kind === "runtime" && r.status === "denied");
+    if (nextRuntime) {
+      await requestRuntimeKey(nextRuntime.key);
       return;
     }
-    if (Platform.OS !== "android") return;
-    const map: Record<string, typeof PermissionsAndroid.PERMISSIONS[keyof typeof PermissionsAndroid.PERMISSIONS]> = {
-      audio: PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
-      camera: PermissionsAndroid.PERMISSIONS.CAMERA,
-      phone: PermissionsAndroid.PERMISSIONS.CALL_PHONE,
-      phoneState: PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE,
-      notifications: PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
-    };
-    const perm = map[r.key];
-    if (perm) await PermissionsAndroid.request(perm);
-    refresh();
+    Linking.openSettings();
   };
 
   return (
@@ -135,8 +120,8 @@ export function PermissionsChecklist() {
         </TouchableOpacity>
       </View>
 
-      <TouchableOpacity style={styles.grantAllBtn} onPress={grantAllRemaining}>
-        <Text style={styles.grantAllText}>Grant All Remaining</Text>
+      <TouchableOpacity style={styles.grantAllBtn} onPress={grantNextMissing}>
+        <Text style={styles.grantAllText}>Grant Next Missing</Text>
       </TouchableOpacity>
 
       {rows.map((r) => (
@@ -158,10 +143,11 @@ export function PermissionsChecklist() {
               Per Session
             </Text>
           ) : (
-            <TouchableOpacity style={styles.btn} onPress={() => handleRowAction(r)}>
-              <Text style={styles.btnText}>
-                {r.status === "needs_settings" ? "Settings" : "Allow"}
-              </Text>
+            <TouchableOpacity
+              style={styles.btn}
+              onPress={() => (r.kind === "special" ? Linking.openSettings() : requestRuntimeKey(r.key))}
+            >
+              <Text style={styles.btnText}>{r.status === "needs_settings" ? "Settings" : "Allow"}</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -184,12 +170,7 @@ const styles = StyleSheet.create({
   },
   headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   title: { color: Colors.blue, fontSize: 11, fontWeight: "700", letterSpacing: 1.2 },
-  grantAllBtn: {
-    backgroundColor: Colors.blue,
-    paddingVertical: 10,
-    borderRadius: 10,
-    alignItems: "center",
-  },
+  grantAllBtn: { backgroundColor: Colors.blue, paddingVertical: 10, borderRadius: 10, alignItems: "center" },
   grantAllText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
   row: {
     flexDirection: "row",
@@ -201,32 +182,9 @@ const styles = StyleSheet.create({
   },
   label: { color: Colors.textPrimary, fontSize: 13, fontWeight: "600" },
   desc: { color: Colors.textSecondary, fontSize: 11, marginTop: 2 },
-  badge: {
-    fontSize: 10,
-    fontWeight: "600",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    borderWidth: 1,
-    overflow: "hidden",
-  },
-  btn: {
-    backgroundColor: Colors.elevated,
-    borderColor: Colors.blue,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
+  badge: { fontSize: 10, fontWeight: "600", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, borderWidth: 1, overflow: "hidden" },
+  btn: { backgroundColor: Colors.elevated, borderColor: Colors.blue, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
   btnText: { color: Colors.blue, fontSize: 11, fontWeight: "600" },
-  settingsBtn: {
-    marginTop: 4,
-    paddingVertical: 8,
-    alignItems: "center",
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.elevated,
-  },
+  settingsBtn: { marginTop: 4, paddingVertical: 8, alignItems: "center", borderRadius: 8, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.elevated },
   link: { color: Colors.blue, fontSize: 12, fontWeight: "600" },
 });
