@@ -41,7 +41,21 @@ jobs:
           fi
 
       - name: Prebuild Android project
-        run: npx expo prebuild --platform android --non-interactive
+        run: |
+          npx expo prebuild --platform android --non-interactive
+          # Align Kotlin with Compose Compiler 1.5.15 (requires Kotlin 1.9.25).
+          echo "android.kotlinVersion=1.9.25" >> android/gradle.properties
+          node -e '
+            const fs = require("fs");
+            const p = "android/build.gradle";
+            let g = fs.readFileSync(p, "utf8");
+            g = g.replace(/kotlinVersion\s*=\s*["\x27][^"\x27]+["\x27]/g, "kotlinVersion = \"1.9.25\"");
+            g = g.replace(/kotlin-gradle-plugin:[^"\x27)]+/g, "kotlin-gradle-plugin:1.9.25");
+            if (!g.includes("kotlinVersion")) {
+              g = "ext { kotlinVersion = \"1.9.25\" }\n" + g;
+            }
+            fs.writeFileSync(p, g, "utf8");
+          '
 
       - name: Configure release signing (if secrets are present)
         env:

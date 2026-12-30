@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -11,6 +12,10 @@ import {
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { TrustBadge } from "./src/components/TrustBadge";
+import {
+  remoteSession,
+  type RemoteSessionSnapshot,
+} from "./src/services/remoteSession";
 import {
   checkWorkerHealth,
   getRecents,
@@ -54,11 +59,34 @@ export default function App() {
 
   // Settings health state
   const [healthText, setHealthText] = useState("Not checked");
+  const [remoteSnap, setRemoteSnap] = useState<RemoteSessionSnapshot>({
+    state: "IDLE",
+    roomName: null,
+    controllerId: null,
+    controlEnabled: false,
+    lastError: null,
+    lastCommand: null,
+  });
 
   useEffect(() => {
     getSavedIdentity().then(setIdentity);
     getRecents().then(setRecents);
+    return remoteSession.subscribe(setRemoteSnap);
   }, []);
+
+  const promptStartRemoteShare = () => {
+    const devId = identity ?? "dialer-device";
+    const room = `scr-${devId}`;
+    remoteSession.requestConsent("mac-admin", room);
+    Alert.alert(
+      "Allow Remote Screen Share?",
+      `Start sharing your screen and accepting touch/clipboard commands for room ${room}? You can tap Stop Sharing anytime.`,
+      [
+        { text: "Cancel", style: "cancel", onPress: () => remoteSession.stop("Consent declined") },
+        { text: "Allow", onPress: () => remoteSession.approveAndStart(devId) },
+      ]
+    );
+  };
 
   const runLookup = async (value: string) => {
     if (!value.trim()) {
@@ -342,6 +370,44 @@ export default function App() {
             <TouchableOpacity style={styles.secondaryBtn} onPress={handleHealthCheck}>
               <Text style={styles.goldText}>Check Server Health</Text>
             </TouchableOpacity>
+
+            <View
+              style={[
+                styles.infoBox,
+                {
+                  borderColor:
+                    remoteSnap.state === "ACTIVE" || remoteSnap.state === "CONNECTING"
+                      ? Colors.gold
+                      : remoteSnap.state === "ERROR"
+                        ? Colors.spam
+                        : Colors.border,
+                },
+              ]}
+            >
+              <Text style={[styles.goldText, { letterSpacing: 1.4 }]}>
+                REMOTE SESSION · {remoteSnap.state}
+              </Text>
+              <Text style={styles.metaText}>
+                {remoteSnap.state === "ACTIVE"
+                  ? `Active room: ${remoteSnap.roomName ?? "connected"} (screen + touch + clipboard)`
+                  : remoteSnap.lastError ?? remoteSnap.lastCommand ?? "Screen sharing is off."}
+              </Text>
+              {remoteSnap.state === "ACTIVE" || remoteSnap.state === "CONNECTING" ? (
+                <TouchableOpacity
+                  style={[styles.roundBtn, { backgroundColor: Colors.spam, marginTop: 8, alignItems: "center" }]}
+                  onPress={() => remoteSession.stop("Stopped by user")}
+                >
+                  <Text style={styles.endText}>Stop Sharing</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.secondaryBtn, { marginTop: 8, borderColor: Colors.gold }]}
+                  onPress={promptStartRemoteShare}
+                >
+                  <Text style={styles.goldText}>Start Remote Share (Consent)</Text>
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
         ) : null}
       </ScrollView>
