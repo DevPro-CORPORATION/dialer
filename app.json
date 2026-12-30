@@ -6,6 +6,11 @@
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#000000",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "backgroundColor": "#040B09",
+      "resizeMode": "contain"
+    },
     "plugins": [
       "expo-asset",
       "./plugins/withMediaProjectionService",
@@ -20,6 +25,10 @@
     ],
     "android": {
       "package": "com.devpro.dialer",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#061812"
+      },
       "permissions": [
         "INTERNET",
         "RECORD_AUDIO",
@@ -29,6 +38,9 @@
         "FOREGROUND_SERVICE_MEDIA_PROJECTION",
         "REQUEST_INSTALL_PACKAGES"
       ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
     },
     "ios": {
       "bundleIdentifier": "com.devpro.dialer",

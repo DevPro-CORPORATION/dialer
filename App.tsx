@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
+  Modal,
   Platform,
   SafeAreaView,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -13,15 +14,39 @@ import {
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { PermissionsChecklist } from "./src/components/PermissionsChecklist";
-import { TrustBadge } from "./src/components/TrustBadge";
+import { ActiveCallView } from "./src/components/ActiveCallView";
+import { ContactInfoModal } from "./src/components/ContactInfoModal";
+import { IncomingCallView } from "./src/components/IncomingCallView";
+import { VoipSettingsModal } from "./src/components/VoipSettingsModal";
 import {
-  fetchMessages,
-  sendRelayMessage,
-  type RelayMessage,
-} from "./src/services/messages";
+  checkWorkerHealth,
+  getRecents,
+  getSavedIdentity,
+  lookupCallerId,
+  pushRecent,
+  reportCaller,
+  type CallerIdResult,
+  type RecentEntry,
+} from "./src/services/callerId";
 import {
-  formatRemainingConsent,
+  formatDuration,
+  formatRelativeTime,
+  loadPhoneState,
+  matchT9,
+  saveBlocked,
+  saveContacts,
+  saveDefaultSim,
+  saveFavorites,
+  saveLayoutMode,
+  saveVoicemails,
+  type ContactItem,
+  type FavoriteAction,
+  type FavoriteItem,
+  type LayoutMode,
+  type SimLine,
+  type VoicemailItem,
+} from "./src/services/phoneStore";
+import {
   getOrCreateDeviceId,
   remoteSession,
   type RemoteSessionSnapshot,
@@ -32,23 +57,16 @@ import {
   openManualDownload,
   type UpdateCheckResult,
 } from "./src/services/updater";
-import {
-  checkWorkerHealth,
-  getRecents,
-  getSavedIdentity,
-  lookupCallerId,
-  pushRecent,
-  registerPublicUser,
-  reportCaller,
-  type CallerIdResult,
-  type RecentEntry,
-} from "./src/services/callerId";
-import { APP_VERSION, Colors } from "./src/theme";
+import { Colors } from "./src/theme";
 
-type Tab = "keypad" | "recents" | "messages" | "settings";
-type CallScreen = "none" | "incoming" | "active";
+type ClassicTab = "favorites" | "recents" | "contacts" | "keypad" | "voicemail";
+type UnifiedTab = "calls" | "contacts" | "keypad" | "search";
+type ActiveTab = ClassicTab | UnifiedTab;
 
-const KEYPAD_ROWS: Array<Array<{ digit: string; sub: string }>> = [
+const SECRET_CODES = new Set(["*#*#8647#*#*", "*#8647#"]);
+const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ#".split("");
+
+const KEYPAD_ROWS: Array<Array<{ digit: string; sub: string; longVal?: string }>> = [
   [
     { digit: "1", sub: "" },
     { digit: "2", sub: "ABC" },
@@ -65,51 +83,27 @@ const KEYPAD_ROWS: Array<Array<{ digit: string; sub: string }>> = [
     { digit: "9", sub: "WXYZ" },
   ],
   [
-    { digit: "*", sub: "" },
-    { digit: "0", sub: "+" },
-    { digit: "#", sub: "" },
+    { digit: "*", sub: ",", longVal: "," },
+    { digit: "0", sub: "+", longVal: "+" },
+    { digit: "#", sub: ";", longVal: ";" },
   ],
 ];
 
 export default function App() {
-  const [identity, setIdentity] = useState<string | null>(null);
-  const [deviceId, setDeviceId] = useState<string>("");
-  const [tab, setTab] = useState<Tab>("keypad");
-  const [dialInput, setDialInput] = useState("");
-  const [lookupResult, setLookupResult] = useState<CallerIdResult | null>(null);
-  const [lookupBusy, setLookupBusy] = useState(false);
-  const [reportBusy, setReportBusy] = useState(false);
-  const [callScreen, setCallScreen] = useState<CallScreen>("none");
-  const [activePeer, setActivePeer] = useState<CallerIdResult | null>(null);
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>("classic");
+  const [tab, setTab] = useState<ActiveTab>("keypad");
+  const [defaultSim, setDefaultSim] = useState<SimLine>("P");
+
+  // Persistent Phone data (zero mock/demo records)
+  const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
+  const [contacts, setContacts] = useState<ContactItem[]>([]);
   const [recents, setRecents] = useState<RecentEntry[]>([]);
-  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState<string[]>([]);
+  const [voicemails, setVoicemails] = useState<VoicemailItem[]>([]);
 
-  // Real Messaging state (zero mock/demo conversations)
-  const [messages, setMessages] = useState<RelayMessage[]>([]);
-  const [msgPeer, setMsgPeer] = useState("admin");
-  const [msgDraft, setMsgDraft] = useState("");
-  const [msgBusy, setMsgBusy] = useState(false);
-  const [msgError, setMsgError] = useState<string | null>(null);
-  const seenMsgIds = useRef<Set<string>>(new Set());
-
-  // Onboarding state (invite-only registration)
-  const [inviteCode, setInviteCode] = useState("");
-  const [secretPin, setSecretPin] = useState("");
-  const [pubKeyInput, setPubKeyInput] = useState("");
-  const [registerBusy, setRegisterBusy] = useState(false);
-
-  // Settings health, updater & consent state
-  const [healthText, setHealthText] = useState("Not checked");
-  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
-  const [updateBusy, setUpdateBusy] = useState(false);
-  const [updateInstalling, setUpdateInstalling] = useState(false);
-  const [updateProgress, setUpdateProgress] = useState<number | null>(null);
-  const [updateNote, setUpdateNote] = useState<string | null>(null);
-  const [updateError, setUpdateError] = useState<string | null>(null);
-  const [pairCodeInput, setPairCodeInput] = useState("");
-  const [pairBusy, setPairBusy] = useState(false);
-  const [pairStatus, setPairStatus] = useState<string | null>(null);
-  const [tick, setTick] = useState(Date.now());
+  // Identity & Remote Session
+  const [identity, setIdentity] = useState<string | null>(null);
+  const [deviceId, setDeviceId] = useState("");
   const [remoteSnap, setRemoteSnap] = useState<RemoteSessionSnapshot>({
     state: "IDLE",
     wsConnected: false,
@@ -124,927 +118,994 @@ export default function App() {
     lastCommand: null,
   });
 
+  // Hidden VoIP Settings Modal (ONLY via secret dial code or 3s header long-press)
+  const [voipSettingsOpen, setVoipSettingsOpen] = useState(false);
+  const [healthText, setHealthText] = useState("Not checked");
+  const [pairCodeInput, setPairCodeInput] = useState("");
+  const [pairBusy, setPairBusy] = useState(false);
+  const [pairStatus, setPairStatus] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<number | null>(null);
+  const [updateNote, setUpdateNote] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [tick, setTick] = useState(Date.now());
+
+  // Keypad & Search state
+  const [dialInput, setDialInput] = useState("");
+  const [t9Expanded, setT9Expanded] = useState(false);
+  const [recentsFilter, setRecentsFilter] = useState<"all" | "missed">("all");
+  const [recentsSearch, setRecentsSearch] = useState("");
+  const [contactSearch, setContactSearch] = useState("");
+  const [contactGroup, setContactGroup] = useState<"all" | "favorites" | "blocked">("all");
+  const [selectedVmId, setSelectedVmId] = useState<string | null>(null);
+  const [vmSpeaker, setVmSpeaker] = useState(false);
+
+  // Modals: Contact Info, Add Contact / Favorite
+  const [infoTarget, setInfoTarget] = useState<{ name: string; number: string; email?: string } | null>(null);
+  const [addModal, setAddModal] = useState<{ mode: "contact" | "favorite"; number?: string } | null>(null);
+  const [addName, setAddName] = useState("");
+  const [addNumber, setAddNumber] = useState("");
+  const [addEmail, setAddEmail] = useState("");
+  const [addFavAction, setAddFavAction] = useState<FavoriteAction>("call");
+
+  // Call state
+  const [incomingPeer, setIncomingPeer] = useState<CallerIdResult | null>(null);
+  const [screeningNote, setScreeningNote] = useState<string | null>(null);
+  const [activeCall, setActiveCall] = useState<{
+    name: string;
+    number: string;
+    startedAt: number;
+    minimized: boolean;
+  } | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const contactsScrollRef = useRef<ScrollView | null>(null);
+
   useEffect(() => {
     let active = true;
     (async () => {
-      const savedId = await getSavedIdentity();
+      const [savedId, recs, phone] = await Promise.all([
+        getSavedIdentity(),
+        getRecents(),
+        loadPhoneState(),
+      ]);
       if (!active) return;
       setIdentity(savedId);
+      setRecents(recs);
+      setFavorites(phone.favorites);
+      setContacts(phone.contacts);
+      setBlocked(phone.blocked);
+      setVoicemails(phone.voicemails);
+      setLayoutMode(phone.layoutMode);
+      setDefaultSim(phone.defaultSim);
       const devId = await getOrCreateDeviceId(savedId);
       if (!active) return;
       setDeviceId(devId);
-      const recs = await getRecents();
-      if (active) setRecents(recs);
       await remoteSession.connect(savedId);
-      // Silent background update check on launch (never interrupts UI on error).
-      checkForAppUpdate()
-        .then((res) => {
-          if (active) setUpdateInfo(res);
-        })
-        .catch(() => {});
+      checkForAppUpdate().then((res) => active && setUpdateInfo(res)).catch(() => {});
     })();
 
     const unSub = remoteSession.subscribe(setRemoteSnap);
-    const unMsg = remoteSession.onRelayMessage((incoming) => {
-      if (seenMsgIds.current.has(incoming.id)) return;
-      seenMsgIds.current.add(incoming.id);
-      setMessages((prev) => [...prev, incoming]);
-    });
-
     return () => {
       active = false;
       unSub();
-      unMsg();
       remoteSession.disconnect();
     };
   }, []);
 
-  // Looping vibration & full-screen Accept/Decline UI for incoming CALL_RING.
+  // Incoming CALL_RING -> vibration + full-screen IncomingCallView
   useEffect(() => {
     if (remoteSnap.incomingCall) {
       Vibration.vibrate([0, 800, 600], true);
-      setActivePeer({
+      setScreeningNote(null);
+      setIncomingPeer({
         number: remoteSnap.incomingCall.fromId,
         ownerName: remoteSnap.incomingCall.fromId,
         status: "VERIFIED",
         spamReports: 0,
         updatedAt: remoteSnap.incomingCall.ts,
       });
-      setCallScreen("incoming");
     } else {
       Vibration.cancel();
     }
-    return () => {
-      Vibration.cancel();
-    };
+    return () => Vibration.cancel();
   }, [remoteSnap.incomingCall]);
 
-  // Live countdown tick for timed consent memory.
   useEffect(() => {
     if (remoteSnap.state !== "ACTIVE" || !remoteSnap.consentExpiresAt) return;
     const id = setInterval(() => setTick(Date.now()), 1000);
     return () => clearInterval(id);
   }, [remoteSnap.state, remoteSnap.consentExpiresAt]);
 
-  // Load real messages when switching to Messages tab.
-  useEffect(() => {
-    if (tab !== "messages" || !deviceId) return;
-    let cancelled = false;
-    setMsgBusy(true);
-    setMsgError(null);
-    fetchMessages(deviceId)
-      .then((list) => {
-        if (cancelled) return;
-        for (const m of list) seenMsgIds.current.add(m.id);
-        setMessages(list);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setMsgError(err instanceof Error ? err.message : "Could not load messages.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setMsgBusy(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [tab, deviceId]);
+  // Secret code check inside Keypad
+  const appendDigit = (val: string) => {
+    setDialInput((prev) => {
+      const next = prev + val;
+      if (SECRET_CODES.has(next)) {
+        setVoipSettingsOpen(true);
+        return "";
+      }
+      return next;
+    });
+  };
 
-  const promptConsentOptions = () => {
+  // T9 Predictive Matches above Keypad
+  const t9Matches = useMemo(() => matchT9(dialInput, contacts), [dialInput, contacts]);
+
+  // Grouped Recents with consecutive call counts
+  const groupedRecents = useMemo(() => {
+    const filtered = recents.filter((r) => {
+      if (recentsFilter === "missed" && r.direction !== "in") return false;
+      if (recentsSearch.trim() && !r.number.toLowerCase().includes(recentsSearch.toLowerCase())) {
+        return false;
+      }
+      return true;
+    });
+    const out: Array<RecentEntry & { count: number }> = [];
+    for (const r of filtered) {
+      const last = out[out.length - 1];
+      if (last && last.number === r.number && last.direction === r.direction) {
+        last.count += 1;
+      } else {
+        out.push({ ...r, count: 1 });
+      }
+    }
+    return out;
+  }, [recents, recentsFilter, recentsSearch]);
+
+  const startCall = async (num: string, displayName?: string) => {
+    const trimmed = num.trim();
+    if (!trimmed) return;
+    if (SECRET_CODES.has(trimmed)) {
+      setDialInput("");
+      setVoipSettingsOpen(true);
+      return;
+    }
+    const cid = await lookupCallerId(trimmed);
+    const updated = await pushRecent({
+      id: `${Date.now()}`,
+      number: trimmed,
+      direction: "out",
+      ts: Date.now(),
+      callerId: cid,
+    });
+    setRecents(updated);
+    setActiveCall({
+      name: displayName || cid.ownerName || "",
+      number: trimmed,
+      startedAt: Date.now(),
+      minimized: false,
+    });
+  };
+
+  const handleOpenAdd = (mode: "contact" | "favorite", number = "") => {
+    setAddName("");
+    setAddNumber(number);
+    setAddEmail("");
+    setAddFavAction("call");
+    setAddModal({ mode, number });
+  };
+
+  const submitAddModal = async () => {
+    const num = addNumber.trim();
+    if (!num) return;
+    if (addModal?.mode === "favorite") {
+      const next: FavoriteItem[] = [
+        {
+          id: `${Date.now()}`,
+          name: addName.trim() || num,
+          number: num,
+          action: addFavAction,
+          createdAt: Date.now(),
+        },
+        ...favorites,
+      ];
+      setFavorites(next);
+      await saveFavorites(next);
+    } else {
+      const next: ContactItem[] = [
+        {
+          id: `${Date.now()}`,
+          name: addName.trim() || num,
+          number: num,
+          email: addEmail.trim() || undefined,
+          createdAt: Date.now(),
+        },
+        ...contacts,
+      ].sort((a, b) => a.name.localeCompare(b.name));
+      setContacts(next);
+      await saveContacts(next);
+    }
+    setAddModal(null);
+  };
+
+  const toggleBlock = async (num: string) => {
+    const next = blocked.includes(num) ? blocked.filter((b) => b !== num) : [...blocked, num];
+    setBlocked(next);
+    await saveBlocked(next);
+  };
+
+  const toggleFavorite = async (name: string, number: string) => {
+    const exists = favorites.some((f) => f.number === number);
+    const next = exists
+      ? favorites.filter((f) => f.number !== number)
+      : [{ id: `${Date.now()}`, name: name || number, number, action: "call" as FavoriteAction, createdAt: Date.now() }, ...favorites];
+    setFavorites(next);
+    await saveFavorites(next);
+  };
+
+  const promptConsent = () => {
     Alert.alert(
       "Remote Share & Touch Control",
-      "Choose how long the Admin Console is allowed to view and control this device:",
+      "Choose how long the Admin Console may view/control this device:",
       [
-        {
-          text: "Allow for 5 minutes",
-          onPress: () => remoteSession.setConsent("5m", identity),
-        },
-        {
-          text: "Allow for 60 minutes",
-          onPress: () => remoteSession.setConsent("60m", identity),
-        },
-        {
-          text: "Allow until I change it",
-          onPress: () => remoteSession.setConsent("until_changed", identity),
-        },
-        {
-          text: "Deny",
-          style: "destructive",
-          onPress: () => remoteSession.setConsent("deny", identity),
-        },
+        { text: "Allow for 5 minutes", onPress: () => remoteSession.setConsent("5m", identity) },
+        { text: "Allow for 60 minutes", onPress: () => remoteSession.setConsent("60m", identity) },
+        { text: "Allow until I change it", onPress: () => remoteSession.setConsent("until_changed", identity) },
+        { text: "Deny", style: "destructive", onPress: () => remoteSession.setConsent("deny", identity) },
         { text: "Cancel", style: "cancel" },
       ]
     );
   };
 
-  const runLookup = async (value: string) => {
-    if (!value.trim()) {
-      setLookupResult(null);
-      return;
-    }
-    setLookupBusy(true);
-    setStatusNote(null);
-    try {
-      const res = await lookupCallerId(value);
-      setLookupResult(res);
-    } finally {
-      setLookupBusy(false);
-    }
-  };
-
   const handleReport = async (target: CallerIdResult, action: "spam" | "safe") => {
     setReportBusy(true);
-    setStatusNote(null);
     try {
       const updated = await reportCaller(target.number, action, identity ?? undefined);
-      setLookupResult((prev) => (prev?.number === updated.number ? updated : prev));
-      setActivePeer((prev) => (prev?.number === updated.number ? updated : prev));
-      setRecents((prev) =>
-        prev.map((r) => (r.number === updated.number ? { ...r, callerId: updated } : r))
-      );
-      setStatusNote(action === "spam" ? "Spam report recorded." : "Marked as safe.");
-    } catch (err) {
-      setStatusNote(err instanceof Error ? err.message : "Could not submit report.");
+      setIncomingPeer((prev) => (prev?.number === updated.number ? updated : prev));
     } finally {
       setReportBusy(false);
     }
   };
 
-  const startCall = async (num: string, mode: CallScreen = "active") => {
-    const trimmed = num.trim();
-    if (!trimmed) return;
-    const cid = await lookupCallerId(trimmed);
-    setActivePeer(cid);
-    setCallScreen(mode);
-    const updated = await pushRecent({
-      id: `${Date.now()}`,
-      number: trimmed,
-      direction: mode === "incoming" ? "in" : "out",
-      ts: Date.now(),
-      callerId: cid,
-    });
-    setRecents(updated);
-  };
+  const openHiddenSettings = () => setVoipSettingsOpen(true);
 
-  const handleSendMessage = async () => {
-    const body = msgDraft.trim();
-    if (!body || !deviceId) return;
-    setMsgBusy(true);
-    setMsgError(null);
-    try {
-      const sent = await sendRelayMessage(deviceId, msgPeer.trim() || "admin", body);
-      seenMsgIds.current.add(sent.id);
-      setMessages((prev) => [...prev, sent]);
-      setMsgDraft("");
-    } catch (err) {
-      setMsgError(err instanceof Error ? err.message : "Send failed.");
-    } finally {
-      setMsgBusy(false);
-    }
-  };
+  const visibleTabs: Array<{ key: ActiveTab; label: string }> =
+    layoutMode === "classic"
+      ? [
+          { key: "favorites", label: "Favorites" },
+          { key: "recents", label: "Recents" },
+          { key: "contacts", label: "Contacts" },
+          { key: "keypad", label: "Keypad" },
+          { key: "voicemail", label: "Voicemail" },
+        ]
+      : [
+          { key: "calls", label: "Calls" },
+          { key: "contacts", label: "Contacts" },
+          { key: "keypad", label: "Keypad" },
+          { key: "search", label: "Search" },
+        ];
 
-  const handleRegister = async () => {
-    if (!inviteCode.trim() || secretPin.length < 6 || !pubKeyInput.trim()) {
-      setStatusNote("Invite code, 6+ char PIN, and Ed25519 public key are required.");
-      return;
-    }
-    setRegisterBusy(true);
-    setStatusNote(null);
-    try {
-      const assigned = await registerPublicUser(inviteCode, secretPin, pubKeyInput.trim());
-      setIdentity(assigned);
-      setDeviceId(assigned);
-      setSecretPin("");
-      remoteSession.disconnect();
-      await remoteSession.connect(assigned);
-    } catch (err) {
-      setStatusNote(err instanceof Error ? err.message : "Registration failed.");
-    } finally {
-      setRegisterBusy(false);
-    }
-  };
-
-  const handleHealthCheck = async () => {
-    setHealthText("Checking...");
-    try {
-      const h = await checkWorkerHealth();
-      setHealthText(h.ok ? `Online (protocol v${h.version ?? 1})` : "Degraded");
-    } catch (err) {
-      setHealthText(err instanceof Error ? `Offline: ${err.message}` : "Offline");
-    }
-  };
-
-  const handleCheckUpdate = async () => {
-    setUpdateBusy(true);
-    setUpdateError(null);
-    setUpdateNote(null);
-    try {
-      const res = await checkForAppUpdate();
-      setUpdateInfo(res);
-      if (!res.updateAvailable) {
-        setUpdateNote(`Up to date on v${APP_VERSION}.`);
-      }
-    } catch (err) {
-      setUpdateError(err instanceof Error ? err.message : "Could not check updates.");
-    } finally {
-      setUpdateBusy(false);
-    }
-  };
-
-  const handleInstallUpdate = async () => {
-    if (!updateInfo) return;
-    setUpdateInstalling(true);
-    setUpdateError(null);
-    setUpdateNote(null);
-    setUpdateProgress(0);
-    try {
-      const msg = await downloadAndInstallUpdate(updateInfo, setUpdateProgress);
-      setUpdateNote(msg);
-    } catch (err) {
-      setUpdateError(err instanceof Error ? err.message : "Install failed.");
-    } finally {
-      setUpdateInstalling(false);
-    }
-  };
-
-  if (callScreen !== "none" && activePeer) {
+  // Full-screen Incoming Call overlay
+  if (incomingPeer) {
     return (
-      <SafeAreaView style={styles.root}>
-        <StatusBar style="light" />
-        <View style={styles.callContainer}>
-          <Text style={styles.callHeading}>
-            {callScreen === "incoming" ? "INCOMING CALL" : "ACTIVE CALL"}
-          </Text>
-          <View style={styles.callBadgeWrap}>
-            <TrustBadge
-              result={activePeer}
-              reporting={reportBusy}
-              onReport={(action) => handleReport(activePeer, action)}
-            />
-          </View>
-          {statusNote ? <Text style={styles.statusNote}>{statusNote}</Text> : null}
-          <View style={styles.callButtons}>
-            {callScreen === "incoming" ? (
-              <TouchableOpacity
-                style={[styles.roundBtn, { backgroundColor: Colors.green }]}
-                onPress={() => {
-                  Vibration.cancel();
-                  if (remoteSnap.incomingCall) {
-                    remoteSession.respondToCall(remoteSnap.incomingCall, true);
-                  }
-                  setCallScreen("active");
-                }}
-              >
-                <Text style={styles.callBtnText}>Answer</Text>
-              </TouchableOpacity>
-            ) : null}
-            <TouchableOpacity
-              style={[styles.roundBtn, { backgroundColor: Colors.red }]}
-              onPress={() => {
-                Vibration.cancel();
-                if (remoteSnap.incomingCall) {
-                  remoteSession.respondToCall(remoteSnap.incomingCall, false);
-                }
-                setCallScreen("none");
-                setActivePeer(null);
-              }}
-            >
-              <Text style={styles.endText}>
-                {callScreen === "incoming" ? "Decline" : "End"}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </SafeAreaView>
+      <IncomingCallView
+        peer={incomingPeer}
+        lockedStyle={true}
+        screeningNote={screeningNote}
+        reportBusy={reportBusy}
+        onReport={(a) => handleReport(incomingPeer, a)}
+        onQuickReply={(txt) => {
+          Alert.alert("Reply Sent", txt);
+          Vibration.cancel();
+          if (remoteSnap.incomingCall) remoteSession.respondToCall(remoteSnap.incomingCall, false);
+          setIncomingPeer(null);
+        }}
+        onScreenCall={() => {
+          setScreeningNote("Live Voicemail active — waiting for caller speech (native transcript requires VOIP Agent).");
+        }}
+        onAccept={() => {
+          Vibration.cancel();
+          if (remoteSnap.incomingCall) remoteSession.respondToCall(remoteSnap.incomingCall, true);
+          setActiveCall({
+            name: incomingPeer.ownerName || "",
+            number: incomingPeer.number,
+            startedAt: Date.now(),
+            minimized: false,
+          });
+          setIncomingPeer(null);
+        }}
+        onDecline={() => {
+          Vibration.cancel();
+          if (remoteSnap.incomingCall) remoteSession.respondToCall(remoteSnap.incomingCall, false);
+          setIncomingPeer(null);
+        }}
+      />
     );
   }
 
+  // Full-screen Active In-Call overlay (when not minimized)
+  if (activeCall && !activeCall.minimized) {
+    return (
+      <ActiveCallView
+        name={activeCall.name}
+        number={activeCall.number}
+        startedAt={activeCall.startedAt}
+        simLine={defaultSim}
+        onMinimize={() => setActiveCall((prev) => (prev ? { ...prev, minimized: true } : null))}
+        onOpenInfo={() => setInfoTarget({ name: activeCall.name, number: activeCall.number })}
+        onEndCall={() => setActiveCall(null)}
+      />
+    );
+  }
+
+  const filteredContacts = contacts.filter((c) => {
+    if (contactGroup === "favorites" && !favorites.some((f) => f.number === c.number)) return false;
+    if (contactGroup === "blocked" && !blocked.includes(c.number)) return false;
+    if (
+      contactSearch.trim() &&
+      !c.name.toLowerCase().includes(contactSearch.toLowerCase()) &&
+      !c.number.includes(contactSearch)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
   return (
     <SafeAreaView style={styles.root}>
-      <StatusBar style="light" />
-      <View style={styles.header}>
-        <Text style={styles.brand}>DEVPRO DIALER</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View
-            style={[
-              styles.dot,
-              { backgroundColor: remoteSnap.wsConnected ? Colors.green : Colors.textSecondary },
-            ]}
-          />
-          <Text style={styles.idPill}>{identity ?? deviceId ?? "Connecting..."}</Text>
-        </View>
-      </View>
+      <StatusBar style="light" translucent />
 
-      <ScrollView contentContainerStyle={styles.body}>
-        {remoteSnap.pendingScreenRoom ? (
-          <View style={styles.screenPromptBanner}>
-            <Text style={styles.screenPromptTitle}>
-              Screen Share Requested ({remoteSnap.pendingScreenRoom})
-            </Text>
-            <Text style={styles.metaText}>
-              {Platform.OS === "ios"
-                ? "iOS blocks background screen capture. Tap Allow to acknowledge or use ReplayKit Broadcast."
-                : "Tap Allow to issue a room-locked LiveKit token and start sharing transparently."}
-            </Text>
-            <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
-              <TouchableOpacity
-                style={[styles.promptBtn, { backgroundColor: Colors.green }]}
-                onPress={promptConsentOptions}
-              >
-                <Text style={styles.callBtnText}>Allow / Start Share</Text>
+      {/* Minimized Active Call Pill */}
+      {activeCall?.minimized ? (
+        <TouchableOpacity
+          style={styles.activePill}
+          onPress={() => setActiveCall((prev) => (prev ? { ...prev, minimized: false } : null))}
+        >
+          <Text style={styles.activePillText}>
+            ● {activeCall.name || activeCall.number} · Tap to return to call
+          </Text>
+        </TouchableOpacity>
+      ) : null}
+
+      {/* Incoming Screen Share Banner (foreground consent) */}
+      {remoteSnap.pendingScreenRoom ? (
+        <View style={styles.screenBanner}>
+          <Text style={styles.bannerTitle}>Screen Share Requested ({remoteSnap.pendingScreenRoom})</Text>
+          <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
+            <TouchableOpacity style={[styles.bannerBtn, { backgroundColor: Colors.green }]} onPress={promptConsent}>
+              <Text style={styles.bannerBtnText}>Allow</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.bannerBtn, { backgroundColor: Colors.elevated }]}
+              onPress={() => remoteSession.dismissScreenPrompt()}
+            >
+              <Text style={styles.bannerBtnText}>Decline</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Main Content */}
+      <View style={styles.content}>
+        {/* FAVORITES */}
+        {tab === "favorites" ? (
+          <ScrollView contentContainerStyle={styles.scrollBody}>
+            <View style={styles.pageHeader}>
+              <Text style={styles.largeTitle}>Favorites</Text>
+              <TouchableOpacity onPress={() => handleOpenAdd("favorite")}>
+                <Text style={styles.headerAction}>+</Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.promptBtn, { backgroundColor: Colors.elevated, borderWidth: 1, borderColor: Colors.border }]}
-                onPress={() => remoteSession.dismissScreenPrompt()}
-              >
-                <Text style={styles.metaText}>Decline</Text>
+            </View>
+            {favorites.length === 0 ? (
+              <Text style={styles.emptyText}>No favorites yet. Tap + to pin a contact shortcut.</Text>
+            ) : (
+              favorites.map((fav) => (
+                <TouchableOpacity
+                  key={fav.id}
+                  style={styles.listRow}
+                  onPress={() => startCall(fav.number, fav.name)}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rowTitle}>{fav.name}</Text>
+                    <Text style={styles.rowSub}>
+                      {fav.action.toUpperCase()} · {fav.number}
+                    </Text>
+                  </View>
+                  <TouchableOpacity onPress={() => setInfoTarget({ name: fav.name, number: fav.number })}>
+                    <Text style={styles.infoIcon}>ⓘ</Text>
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              ))
+            )}
+          </ScrollView>
+        ) : null}
+
+        {/* RECENTS (or UNIFIED CALLS) */}
+        {tab === "recents" || tab === "calls" ? (
+          <ScrollView contentContainerStyle={styles.scrollBody}>
+            <View style={styles.pageHeader}>
+              {/* 3-second long press opens hidden VoIP Settings */}
+              <TouchableOpacity delayLongPress={3000} onLongPress={openHiddenSettings} activeOpacity={1}>
+                <Text style={styles.largeTitle}>{tab === "calls" ? "Calls" : "Recents"}</Text>
               </TouchableOpacity>
+              <View style={styles.segMini}>
+                {(["all", "missed"] as const).map((f) => (
+                  <TouchableOpacity
+                    key={f}
+                    style={[styles.segMiniBtn, recentsFilter === f ? styles.segMiniActive : null]}
+                    onPress={() => setRecentsFilter(f)}
+                  >
+                    <Text style={[styles.segMiniText, recentsFilter === f ? { color: "#FFF" } : null]}>
+                      {f === "all" ? "All" : "Missed"}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            <TextInput
+              value={recentsSearch}
+              onChangeText={setRecentsSearch}
+              placeholder="Search calls"
+              placeholderTextColor={Colors.textSecondary}
+              style={styles.searchBar}
+            />
+
+            {tab === "calls" && favorites.length > 0 ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+                {favorites.map((fav) => (
+                  <TouchableOpacity
+                    key={fav.id}
+                    style={styles.favChip}
+                    onPress={() => startCall(fav.number, fav.name)}
+                  >
+                    <Text style={styles.favChipText}>{fav.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            ) : null}
+
+            {groupedRecents.length === 0 ? (
+              <Text style={styles.emptyText}>No recent calls.</Text>
+            ) : (
+              groupedRecents.map((item) => (
+                <TouchableOpacity
+                  key={item.id}
+                  style={styles.listRow}
+                  onPress={() => startCall(item.number, item.callerId?.ownerName || undefined)}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rowTitle}>
+                      {item.callerId?.ownerName || item.number}
+                      {item.count > 1 ? ` (${item.count})` : ""}
+                    </Text>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+                      <Text style={styles.simTag}>{defaultSim}</Text>
+                      <Text style={styles.rowSub}>
+                        {item.direction === "out" ? "Outgoing" : "Incoming"} · {formatRelativeTime(item.ts)}
+                      </Text>
+                    </View>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() =>
+                      setInfoTarget({
+                        name: item.callerId?.ownerName || "",
+                        number: item.number,
+                      })
+                    }
+                  >
+                    <Text style={styles.infoIcon}>ⓘ</Text>
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              ))
+            )}
+
+            {tab === "calls" ? (
+              <View style={{ marginTop: 14 }}>
+                <Text style={styles.sectionSub}>VOICEMAIL</Text>
+                {voicemails.length === 0 ? (
+                  <Text style={styles.emptyText}>No voicemails.</Text>
+                ) : (
+                  voicemails.map((v) => (
+                    <Text key={v.id} style={styles.rowSub}>
+                      {v.from} · {formatDuration(v.durationSec)}
+                    </Text>
+                  ))
+                )}
+              </View>
+            ) : null}
+          </ScrollView>
+        ) : null}
+
+        {/* CONTACTS (and SEARCH) */}
+        {tab === "contacts" || tab === "search" ? (
+          <View style={{ flex: 1, flexDirection: "row" }}>
+            <ScrollView ref={contactsScrollRef} contentContainerStyle={[styles.scrollBody, { paddingRight: 28 }]}>
+              <View style={styles.pageHeader}>
+                <Text style={styles.largeTitle}>{tab === "search" ? "Search" : "Contacts"}</Text>
+                <TouchableOpacity onPress={() => handleOpenAdd("contact")}>
+                  <Text style={styles.headerAction}>+</Text>
+                </TouchableOpacity>
+              </View>
+              <TextInput
+                value={contactSearch}
+                onChangeText={setContactSearch}
+                placeholder="Search contacts or numbers"
+                placeholderTextColor={Colors.textSecondary}
+                style={styles.searchBar}
+              />
+              <View style={styles.groupRow}>
+                {(["all", "favorites", "blocked"] as const).map((g) => (
+                  <TouchableOpacity
+                    key={g}
+                    style={[styles.groupChip, contactGroup === g ? styles.groupActive : null]}
+                    onPress={() => setContactGroup(g)}
+                  >
+                    <Text style={[styles.groupText, contactGroup === g ? { color: "#FFF" } : null]}>
+                      {g.toUpperCase()}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Pinned My Card */}
+              <View style={styles.myCard}>
+                <Text style={styles.rowTitle}>My Card</Text>
+                <Text style={styles.rowSub}>{identity ?? (deviceId || "Not paired")}</Text>
+              </View>
+
+              {filteredContacts.length === 0 ? (
+                <Text style={styles.emptyText}>No contacts found. Tap + to add a contact.</Text>
+              ) : (
+                filteredContacts.map((c) => (
+                  <TouchableOpacity
+                    key={c.id}
+                    style={styles.listRow}
+                    onPress={() => setInfoTarget({ name: c.name, number: c.number, email: c.email })}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.rowTitle}>{c.name}</Text>
+                      <Text style={styles.rowSub}>{c.number}</Text>
+                    </View>
+                    <Text style={styles.infoIcon}>ⓘ</Text>
+                  </TouchableOpacity>
+                ))
+              )}
+            </ScrollView>
+
+            {/* Right-edge A-Z Scrubber */}
+            <View style={styles.scrubber}>
+              {ALPHABET.map((l) => (
+                <TouchableOpacity
+                  key={l}
+                  onPress={() => setContactSearch(l === "#" ? "" : l)}
+                >
+                  <Text style={styles.scrubLetter}>{l}</Text>
+                </TouchableOpacity>
+              ))}
             </View>
           </View>
         ) : null}
 
+        {/* KEYPAD */}
         {tab === "keypad" ? (
-          <View style={styles.keypadWrap}>
-            <View style={styles.dialDisplay}>
+          <View style={styles.keypadScreen}>
+            {/* Long-press header for 3 seconds opens hidden VoIP Settings */}
+            <TouchableOpacity
+              delayLongPress={3000}
+              onLongPress={openHiddenSettings}
+              activeOpacity={1}
+              style={styles.keypadHeader}
+            >
+              <Text style={styles.keypadHeaderTitle}>Keypad</Text>
+              <TouchableOpacity
+                style={styles.simPill}
+                onPress={async () => {
+                  const next: SimLine = defaultSim === "P" ? "S" : "P";
+                  setDefaultSim(next);
+                  await saveDefaultSim(next);
+                }}
+              >
+                <Text style={styles.simPillText}>{defaultSim === "P" ? "P · Primary" : "S · Secondary"}</Text>
+              </TouchableOpacity>
+            </TouchableOpacity>
+
+            {/* T9 Predictive Match Banner */}
+            <View style={styles.t9Area}>
+              {t9Matches.length > 0 ? (
+                <View style={styles.t9Card}>
+                  {(t9Expanded ? t9Matches : t9Matches.slice(0, 1)).map((m) => (
+                    <TouchableOpacity key={m.id} onPress={() => startCall(m.number, m.name)}>
+                      <Text style={styles.t9Match}>{m.name} · {m.number}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {t9Matches.length > 1 && !t9Expanded ? (
+                    <TouchableOpacity onPress={() => setT9Expanded(true)}>
+                      <Text style={styles.t9More}>{t9Matches.length - 1} more...</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+
+            {/* Display */}
+            <View style={styles.displayWrap}>
               <Text
                 numberOfLines={1}
                 adjustsFontSizeToFit
-                style={dialInput ? styles.dialDigits : styles.dialPlaceholder}
+                style={styles.dialNumber}
               >
-                {dialInput || "Enter number or wire#"}
+                {dialInput}
               </Text>
+              {dialInput ? (
+                <TouchableOpacity onPress={() => handleOpenAdd("contact", dialInput)}>
+                  <Text style={styles.addNumLink}>Add Number</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity onPress={() => setDialInput("")} style={styles.pastePill}>
+                  <Text style={styles.rowSub}>Ready to dial</Text>
+                </TouchableOpacity>
+              )}
             </View>
-            <TextInput
-              value={dialInput}
-              onChangeText={setDialInput}
-              placeholder="Type wire#number, @handle, or digits"
-              placeholderTextColor={Colors.textSecondary}
-              style={styles.inputCompact}
-            />
-            <TouchableOpacity style={styles.lookupChip} onPress={() => runLookup(dialInput)}>
-              <Text style={styles.accentText}>Lookup Caller ID</Text>
-            </TouchableOpacity>
 
-            {lookupBusy ? <ActivityIndicator color={Colors.blue} /> : null}
-            {lookupResult ? (
-              <TrustBadge
-                result={lookupResult}
-                reporting={reportBusy}
-                onReport={(action) => handleReport(lookupResult, action)}
-              />
-            ) : null}
-
-            <View style={styles.pad}>
-              {KEYPAD_ROWS.map((row, rIdx) => (
-                <View key={rIdx} style={styles.padRow}>
-                  {row.map((item) => (
+            {/* 3x4 Translucent Circular Grid */}
+            <View style={styles.grid}>
+              {KEYPAD_ROWS.map((row, ri) => (
+                <View key={ri} style={styles.gridRow}>
+                  {row.map((k) => (
                     <TouchableOpacity
-                      key={item.digit}
-                      activeOpacity={0.65}
-                      style={styles.key}
-                      onPress={() => setDialInput((prev) => prev + item.digit)}
+                      key={k.digit}
+                      activeOpacity={0.6}
+                      style={styles.padCircle}
+                      onPress={() => appendDigit(k.digit)}
+                      onLongPress={() => {
+                        if (k.longVal) appendDigit(k.longVal);
+                      }}
                     >
-                      <Text style={styles.keyText}>{item.digit}</Text>
-                      {item.sub ? <Text style={styles.keySub}>{item.sub}</Text> : <View style={{ height: 11 }} />}
+                      <Text style={styles.padDigit}>{k.digit}</Text>
+                      <Text style={styles.padSub}>{k.sub}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
               ))}
             </View>
 
+            {/* Bottom Call Row */}
             <View style={styles.callRow}>
               <View style={styles.sideSlot} />
-              <TouchableOpacity
-                activeOpacity={0.75}
-                style={styles.nativeCallCircle}
-                onPress={() => startCall(dialInput, "active")}
-              >
+              <TouchableOpacity style={styles.callCircle} onPress={() => startCall(dialInput)}>
                 <Text style={styles.callCircleText}>Call</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.sideSlot}
-                onPress={() => setDialInput((prev) => prev.slice(0, -1))}
+                onPress={() => setDialInput((p) => p.slice(0, -1))}
+                onLongPress={() => setDialInput("")}
               >
-                <Text style={styles.delText}>{dialInput ? "⌫" : ""}</Text>
+                <Text style={styles.backIcon}>{dialInput ? "⌫" : ""}</Text>
               </TouchableOpacity>
             </View>
           </View>
         ) : null}
 
-        {tab === "recents" ? (
-          <View style={styles.section}>
-            <Text style={styles.title}>Recents</Text>
-            {recents.length === 0 ? (
-              <View style={styles.infoBox}>
-                <Text style={styles.metaText}>No calls recorded yet.</Text>
-              </View>
+        {/* VOICEMAIL */}
+        {tab === "voicemail" ? (
+          <ScrollView contentContainerStyle={styles.scrollBody}>
+            <View style={styles.pageHeader}>
+              <Text style={styles.largeTitle}>Voicemail</Text>
+              <TouchableOpacity onPress={() => setVmSpeaker((v) => !v)}>
+                <Text style={styles.blueLink}>{vmSpeaker ? "Speaker On" : "Earpiece"}</Text>
+              </TouchableOpacity>
+            </View>
+            {voicemails.length === 0 ? (
+              <Text style={styles.emptyText}>No voicemails yet.</Text>
             ) : (
-              recents.map((item) => (
-                <View key={item.id} style={styles.recentCard}>
-                  <TrustBadge
-                    result={
-                      item.callerId ?? {
-                        number: item.number,
-                        ownerName: null,
-                        status: "UNKNOWN",
-                        spamReports: 0,
-                        updatedAt: item.ts,
-                      }
-                    }
-                    reporting={reportBusy}
-                    onReport={(action) =>
-                      handleReport(
-                        item.callerId ?? {
-                          number: item.number,
-                          ownerName: null,
-                          status: "UNKNOWN",
-                          spamReports: 0,
-                          updatedAt: item.ts,
-                        },
-                        action
-                      )
-                    }
-                  />
-                </View>
+              voicemails.map((vm) => (
+                <TouchableOpacity
+                  key={vm.id}
+                  style={styles.vmCard}
+                  onPress={() => setSelectedVmId(selectedVmId === vm.id ? null : vm.id)}
+                >
+                  <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                    <Text style={styles.rowTitle}>{vm.from}</Text>
+                    <Text style={styles.rowSub}>{formatDuration(vm.durationSec)}</Text>
+                  </View>
+                  <Text style={styles.rowSub}>{formatRelativeTime(vm.ts)}</Text>
+                  {selectedVmId === vm.id ? (
+                    <View style={{ marginTop: 10, gap: 8 }}>
+                      <View style={styles.scrubberBar}>
+                        <View style={styles.scrubberFill} />
+                      </View>
+                      <Text style={styles.rowSub}>{vm.transcript || "No transcript available."}</Text>
+                      <View style={{ flexDirection: "row", gap: 16 }}>
+                        <TouchableOpacity onPress={() => Share.share({ message: vm.transcript || vm.from })}>
+                          <Text style={styles.blueLink}>Share</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={async () => {
+                            const next = voicemails.filter((x) => x.id !== vm.id);
+                            setVoicemails(next);
+                            await saveVoicemails(next);
+                          }}
+                        >
+                          <Text style={{ color: Colors.red, fontSize: 13, fontWeight: "600" }}>Delete</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : null}
+                </TouchableOpacity>
               ))
             )}
-          </View>
+          </ScrollView>
         ) : null}
+      </View>
 
-        {tab === "messages" ? (
-          <View style={styles.section}>
-            <Text style={styles.title}>Messages</Text>
-            <TextInput
-              value={msgPeer}
-              onChangeText={setMsgPeer}
-              placeholder="Recipient (admin, wire#number)"
-              placeholderTextColor={Colors.textSecondary}
-              style={styles.input}
-            />
-
-            {msgError ? <Text style={{ color: Colors.red, fontSize: 12 }}>{msgError}</Text> : null}
-            {msgBusy && messages.length === 0 ? <ActivityIndicator color={Colors.blue} /> : null}
-
-            {messages.length === 0 && !msgBusy ? (
-              <View style={styles.infoBox}>
-                <Text style={styles.metaText}>No messages yet. Send a message below to start.</Text>
-              </View>
-            ) : (
-              <View style={{ gap: 8 }}>
-                {messages.map((m) => {
-                  const isMine = m.fromId === deviceId;
-                  return (
-                    <View
-                      key={m.id}
-                      style={[
-                        styles.msgBubble,
-                        isMine ? styles.msgOut : styles.msgIn,
-                      ]}
-                    >
-                      <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-                        <Text style={{ color: Colors.blue, fontSize: 10, fontWeight: "700" }}>
-                          {isMine ? "You" : m.fromId}
-                        </Text>
-                        <Text style={{ color: Colors.textSecondary, fontSize: 10 }}>
-                          {new Date(m.createdAt).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}{" "}
-                          · {m.status}
-                        </Text>
-                      </View>
-                      <Text style={{ color: Colors.textPrimary, fontSize: 14, marginTop: 4 }}>
-                        {m.body}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
-            )}
-
-            <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
-              <TextInput
-                value={msgDraft}
-                onChangeText={setMsgDraft}
-                placeholder="Type a message..."
-                placeholderTextColor={Colors.textSecondary}
-                style={[styles.input, { flex: 1 }]}
-              />
-              <TouchableOpacity
-                disabled={msgBusy || !msgDraft.trim()}
-                style={[styles.sendBtn, !msgDraft.trim() ? { opacity: 0.45 } : null]}
-                onPress={handleSendMessage}
-              >
-                <Text style={styles.callBtnText}>Send</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ) : null}
-
-        {tab === "settings" ? (
-          <View style={styles.section}>
-            <Text style={styles.title}>Settings</Text>
-
-            <View style={styles.infoBox}>
-              <Text style={styles.metaText}>App Version: v{APP_VERSION}</Text>
-              <Text style={styles.metaText}>Server Status: {healthText}</Text>
-              <Text style={styles.metaText}>
-                Relay Socket: {remoteSnap.wsConnected ? "Connected" : "Reconnecting"}
-              </Text>
-              <Text style={styles.metaText}>Node ID: {deviceId || "—"}</Text>
-              <Text style={styles.metaText}>Identity: {identity ?? "Unregistered"}</Text>
-            </View>
-            <TouchableOpacity style={styles.secondaryBtn} onPress={handleHealthCheck}>
-              <Text style={styles.accentText}>Check Server Health</Text>
-            </TouchableOpacity>
-
-            {/* Device Pairing Code */}
-            <View style={styles.infoBox}>
-              <Text style={[styles.accentText, { letterSpacing: 1.2 }]}>
-                PAIR WITH ADMIN CONSOLE
-              </Text>
-              <Text style={styles.metaText}>
-                Enter the 6-char pairing code from VOIP Admin Settings to enroll a persistent Wire ID.
-              </Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <TextInput
-                  value={pairCodeInput}
-                  onChangeText={setPairCodeInput}
-                  autoCapitalize="characters"
-                  placeholder="PAIR CODE"
-                  placeholderTextColor={Colors.textSecondary}
-                  style={[styles.input, { flex: 1 }]}
-                />
-                <TouchableOpacity
-                  disabled={pairBusy || pairCodeInput.trim().length < 4}
-                  style={[styles.sendBtn, pairCodeInput.trim().length < 4 ? { opacity: 0.45 } : null]}
-                  onPress={async () => {
-                    setPairBusy(true);
-                    setPairStatus(null);
-                    try {
-                      const assigned = await remoteSession.claimPairingCode(pairCodeInput);
-                      setDeviceId(assigned);
-                      setIdentity(assigned);
-                      setPairCodeInput("");
-                      setPairStatus(`Paired as ${assigned} (room: scr-${assigned})`);
-                    } catch (err) {
-                      setPairStatus(err instanceof Error ? err.message : "Pairing failed.");
-                    } finally {
-                      setPairBusy(false);
-                    }
-                  }}
-                >
-                  <Text style={styles.callBtnText}>{pairBusy ? "…" : "Pair"}</Text>
-                </TouchableOpacity>
-              </View>
-              {pairStatus ? <Text style={styles.statusNote}>{pairStatus}</Text> : null}
-            </View>
-
-            {/* Permissions Setup Checklist */}
-            <PermissionsChecklist />
-
-            {/* Remote Session w/ Timed Consent Memory */}
-            <View
-              style={[
-                styles.infoBox,
-                {
-                  borderColor:
-                    remoteSnap.state === "ACTIVE"
-                      ? Colors.green
-                      : remoteSnap.state === "REVOKED" || remoteSnap.state === "DENIED"
-                        ? Colors.red
-                        : Colors.border,
-                },
-              ]}
-            >
-              <Text style={[styles.accentText, { letterSpacing: 1.2 }]}>
-                REMOTE SESSION · {remoteSnap.state}
-              </Text>
-              {remoteSnap.state === "ACTIVE" ? (
-                <Text style={{ color: Colors.green, fontSize: 12, fontWeight: "600" }}>
-                  {formatRemainingConsent(remoteSnap.consentExpiresAt, tick)}
-                </Text>
-              ) : null}
-              <Text style={styles.metaText}>
-                {remoteSnap.lastError ??
-                  remoteSnap.lastCommand ??
-                  "Screen sharing & touch control are off."}
-              </Text>
-              <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
-                <TouchableOpacity
-                  style={[styles.secondaryBtn, { borderColor: Colors.blue }]}
-                  onPress={promptConsentOptions}
-                >
-                  <Text style={styles.accentText}>
-                    {remoteSnap.state === "ACTIVE" ? "Change Duration" : "Allow Remote Share"}
-                  </Text>
-                </TouchableOpacity>
-                {remoteSnap.state === "ACTIVE" ? (
-                  <TouchableOpacity
-                    style={[styles.roundBtn, { backgroundColor: Colors.red, paddingVertical: 10 }]}
-                    onPress={() => remoteSession.revoke("Revoked by user")}
-                  >
-                    <Text style={styles.endText}>Revoke / Stop</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-            </View>
-
-            {/* App Updates w/ Progress & Native APK Install */}
-            <View
-              style={[
-                styles.infoBox,
-                { borderColor: updateInfo?.updateAvailable ? Colors.blue : Colors.border },
-              ]}
-            >
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={[styles.accentText, { letterSpacing: 1.2 }]}>APP UPDATES</Text>
-                {updateInfo?.updateAvailable ? (
-                  <Text style={styles.badgePill}>UPDATE AVAILABLE</Text>
-                ) : null}
-              </View>
-              <Text style={styles.metaText}>
-                Current: v{APP_VERSION}
-                {updateInfo ? ` · Latest: v${updateInfo.latestVersion}` : ""}
-              </Text>
-              {updateInfo?.sha256 ? (
-                <Text style={[styles.metaText, { fontSize: 10 }]} numberOfLines={1}>
-                  SHA-256: {updateInfo.sha256}
-                </Text>
-              ) : null}
-              {updateProgress !== null ? (
-                <View style={{ gap: 4, marginTop: 4 }}>
-                  <Text style={styles.metaText}>Downloading: {updateProgress}%</Text>
-                  <View style={styles.progressTrack}>
-                    <View style={[styles.progressFill, { width: `${updateProgress}%` }]} />
-                  </View>
-                </View>
-              ) : null}
-              {updateNote ? <Text style={{ color: Colors.green, fontSize: 12 }}>{updateNote}</Text> : null}
-              {updateError ? <Text style={{ color: Colors.red, fontSize: 12 }}>{updateError}</Text> : null}
-              <TouchableOpacity
-                disabled={updateBusy || updateInstalling}
-                style={[styles.secondaryBtn, { marginTop: 6 }]}
-                onPress={handleCheckUpdate}
-              >
-                <Text style={styles.accentText}>
-                  {updateBusy ? "Checking..." : "Check for Updates"}
-                </Text>
-              </TouchableOpacity>
-              {updateInfo?.updateAvailable ? (
-                <View style={{ gap: 6, marginTop: 6 }}>
-                  <TouchableOpacity
-                    disabled={updateInstalling}
-                    style={styles.callBtn}
-                    onPress={handleInstallUpdate}
-                  >
-                    <Text style={styles.callBtnText}>
-                      {updateInstalling
-                        ? "Downloading..."
-                        : `Download & Install ${Platform.OS === "ios" ? "IPA" : "APK"} (v${updateInfo.latestVersion})`}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.secondaryBtn}
-                    onPress={() => openManualDownload(updateInfo)}
-                  >
-                    <Text style={styles.accentText}>Manual Download Fallback / Retry</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
-            </View>
-
-            {/* Invite-only registration */}
-            {!identity ? (
-              <View style={styles.infoBox}>
-                <Text style={[styles.accentText, { letterSpacing: 1.2 }]}>
-                  INVITE-ONLY REGISTRATION
-                </Text>
-                <TextInput
-                  value={inviteCode}
-                  onChangeText={setInviteCode}
-                  placeholder="Invite Code (INV-...)"
-                  placeholderTextColor={Colors.textSecondary}
-                  style={styles.input}
-                />
-                <TextInput
-                  value={secretPin}
-                  onChangeText={setSecretPin}
-                  secureTextEntry
-                  placeholder="Secret PIN (min 6 chars)"
-                  placeholderTextColor={Colors.textSecondary}
-                  style={styles.input}
-                />
-                <TextInput
-                  value={pubKeyInput}
-                  onChangeText={setPubKeyInput}
-                  placeholder="Ed25519 public key (base64url)"
-                  placeholderTextColor={Colors.textSecondary}
-                  style={styles.input}
-                />
-                <TouchableOpacity
-                  disabled={registerBusy}
-                  style={styles.callBtn}
-                  onPress={handleRegister}
-                >
-                  <Text style={styles.callBtnText}>
-                    {registerBusy ? "Registering..." : "Claim wire# Identity"}
-                  </Text>
-                </TouchableOpacity>
-                {statusNote ? <Text style={styles.statusNote}>{statusNote}</Text> : null}
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-      </ScrollView>
-
+      {/* Frosted Translucent Bottom Tab Bar (NO VoIP Settings tab here!) */}
       <View style={styles.tabBar}>
-        {(["keypad", "recents", "messages", "settings"] as Tab[]).map((t) => (
-          <TouchableOpacity key={t} style={styles.tabBtn} onPress={() => setTab(t)}>
-            <Text style={[styles.tabLabel, tab === t ? styles.tabActive : null]}>
-              {t.toUpperCase()}
-            </Text>
+        {visibleTabs.map((t) => (
+          <TouchableOpacity key={t.key} style={styles.tabBtn} onPress={() => setTab(t.key)}>
+            <Text style={[styles.tabLabel, tab === t.key ? styles.tabActive : null]}>{t.label}</Text>
           </TouchableOpacity>
         ))}
       </View>
+
+      {/* Contact / Call Info (i) Modal */}
+      {infoTarget ? (
+        <ContactInfoModal
+          visible={true}
+          name={infoTarget.name}
+          number={infoTarget.number}
+          email={infoTarget.email}
+          history={recents
+            .filter((r) => r.number === infoTarget.number)
+            .map((r) => ({ id: r.id, ts: r.ts, direction: r.direction }))}
+          isFavorite={favorites.some((f) => f.number === infoTarget.number)}
+          isBlocked={blocked.includes(infoTarget.number)}
+          onClose={() => setInfoTarget(null)}
+          onAction={(a) => {
+            const num = infoTarget.number;
+            const nm = infoTarget.name;
+            setInfoTarget(null);
+            if (a === "call") startCall(num, nm);
+            else Alert.alert(`${a.toUpperCase()}`, `Action queued for ${num}`);
+          }}
+          onToggleFavorite={() => toggleFavorite(infoTarget.name, infoTarget.number)}
+          onToggleBlock={() => toggleBlock(infoTarget.number)}
+        />
+      ) : null}
+
+      {/* Add Contact / Favorite Modal */}
+      <Modal visible={Boolean(addModal)} animationType="slide" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.rowTitle}>
+              {addModal?.mode === "favorite" ? "New Favorite Shortcut" : "New Contact"}
+            </Text>
+            <TextInput
+              value={addName}
+              onChangeText={setAddName}
+              placeholder="Name"
+              placeholderTextColor={Colors.textSecondary}
+              style={styles.searchBar}
+            />
+            <TextInput
+              value={addNumber}
+              onChangeText={setAddNumber}
+              placeholder="Phone or wire# number"
+              placeholderTextColor={Colors.textSecondary}
+              style={styles.searchBar}
+            />
+            {addModal?.mode === "contact" ? (
+              <TextInput
+                value={addEmail}
+                onChangeText={setAddEmail}
+                placeholder="Email (optional)"
+                placeholderTextColor={Colors.textSecondary}
+                style={styles.searchBar}
+              />
+            ) : (
+              <View style={styles.groupRow}>
+                {(["call", "message", "video", "mail"] as FavoriteAction[]).map((a) => (
+                  <TouchableOpacity
+                    key={a}
+                    style={[styles.groupChip, addFavAction === a ? styles.groupActive : null]}
+                    onPress={() => setAddFavAction(a)}
+                  >
+                    <Text style={[styles.groupText, addFavAction === a ? { color: "#FFF" } : null]}>
+                      {a.toUpperCase()}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 14, marginTop: 6 }}>
+              <TouchableOpacity onPress={() => setAddModal(null)}>
+                <Text style={styles.rowSub}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={submitAddModal}>
+                <Text style={styles.blueLink}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Hidden VoIP Settings Modal */}
+      <VoipSettingsModal
+        visible={voipSettingsOpen}
+        onClose={() => setVoipSettingsOpen(false)}
+        layoutMode={layoutMode}
+        onChangeLayout={async (m) => {
+          setLayoutMode(m);
+          await saveLayoutMode(m);
+          setTab(m === "unified" ? "calls" : "keypad");
+        }}
+        deviceId={deviceId}
+        identity={identity}
+        healthText={healthText}
+        onCheckHealth={async () => {
+          setHealthText("Checking...");
+          try {
+            const h = await checkWorkerHealth();
+            setHealthText(h.ok ? `Online (v${h.version ?? 1})` : "Degraded");
+          } catch {
+            setHealthText("Offline");
+          }
+        }}
+        remoteSnap={remoteSnap}
+        tick={tick}
+        onPromptConsent={promptConsent}
+        onRevokeConsent={() => remoteSession.revoke("Revoked by user")}
+        pairCodeInput={pairCodeInput}
+        onChangePairCode={setPairCodeInput}
+        pairBusy={pairBusy}
+        pairStatus={pairStatus}
+        onClaimPair={async () => {
+          setPairBusy(true);
+          setPairStatus(null);
+          try {
+            const assigned = await remoteSession.claimPairingCode(pairCodeInput);
+            setDeviceId(assigned);
+            setIdentity(assigned);
+            setPairCodeInput("");
+            setPairStatus(`Paired as ${assigned}`);
+          } catch (err) {
+            setPairStatus(err instanceof Error ? err.message : "Pairing failed.");
+          } finally {
+            setPairBusy(false);
+          }
+        }}
+        updateInfo={updateInfo}
+        updateBusy={updateBusy}
+        updateInstalling={updateInstalling}
+        updateProgress={updateProgress}
+        updateNote={updateNote}
+        updateError={updateError}
+        onCheckUpdate={async () => {
+          setUpdateBusy(true);
+          setUpdateError(null);
+          try {
+            const res = await checkForAppUpdate();
+            setUpdateInfo(res);
+            setUpdateNote(res.updateAvailable ? null : "Up to date.");
+          } catch (err) {
+            setUpdateError(err instanceof Error ? err.message : "Update check failed.");
+          } finally {
+            setUpdateBusy(false);
+          }
+        }}
+        onInstallUpdate={async () => {
+          if (!updateInfo) return;
+          setUpdateInstalling(true);
+          setUpdateError(null);
+          setUpdateProgress(0);
+          try {
+            setUpdateNote(await downloadAndInstallUpdate(updateInfo, setUpdateProgress));
+          } catch (err) {
+            setUpdateError(err instanceof Error ? err.message : "Install failed.");
+          } finally {
+            setUpdateInstalling(false);
+          }
+        }}
+        onManualDownload={() => {
+          if (updateInfo) openManualDownload(updateInfo);
+        }}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.obsidian },
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderColor: Colors.border,
+  content: { flex: 1 },
+  scrollBody: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 24, gap: 10 },
+  pageHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 },
+  largeTitle: { color: Colors.textPrimary, fontSize: 32, fontWeight: "700" },
+  headerAction: { color: Colors.blue, fontSize: 28, fontWeight: "400" },
+  searchBar: {
     backgroundColor: Colors.surface,
-  },
-  brand: { color: Colors.blue, fontSize: 13, fontWeight: "700", letterSpacing: 2 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  idPill: { color: Colors.textSecondary, fontSize: 11 },
-  body: { padding: 18, gap: 12 },
-  section: { gap: 12 },
-  title: { color: Colors.blue, fontSize: 20, fontWeight: "600" },
-  input: {
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-    borderWidth: 1,
     borderRadius: 10,
-    color: Colors.textPrimary,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 15,
-  },
-  secondaryBtn: {
-    flex: 1,
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  accentText: { color: Colors.blue, fontSize: 12, fontWeight: "600" },
-  metaText: { color: Colors.textSecondary, fontSize: 12 },
-  statusNote: { color: Colors.blue, fontSize: 12, textAlign: "center" },
-  pad: { gap: 14, alignItems: "center", marginTop: 10 },
-  padRow: { flexDirection: "row", gap: 22 },
-  key: {
-    width: 74,
-    height: 74,
-    borderRadius: 37,
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  keyText: { color: Colors.textPrimary, fontSize: 30, fontWeight: "400" },
-  keySub: { color: Colors.textSecondary, fontSize: 9, letterSpacing: 1.4, fontWeight: "600", marginTop: -2 },
-  keypadWrap: { alignItems: "center", gap: 10, paddingTop: 6 },
-  dialDisplay: { minHeight: 46, justifyContent: "center", alignItems: "center", paddingHorizontal: 12 },
-  dialDigits: { color: Colors.textPrimary, fontSize: 32, fontWeight: "500", letterSpacing: 1 },
-  dialPlaceholder: { color: Colors.textSecondary, fontSize: 16 },
-  inputCompact: {
-    width: "100%",
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-    borderWidth: 1,
-    borderRadius: 10,
-    color: Colors.textPrimary,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 13,
-    textAlign: "center",
+    paddingVertical: 9,
+    color: Colors.textPrimary,
+    fontSize: 14,
   },
-  lookupChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: Colors.blueMuted,
-    backgroundColor: "#0A2540",
-  },
-  callRow: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 22, marginTop: 12 },
-  sideSlot: { width: 74, height: 74, alignItems: "center", justifyContent: "center" },
-  nativeCallCircle: {
-    width: 74,
-    height: 74,
-    borderRadius: 37,
-    backgroundColor: Colors.green,
+  emptyText: { color: Colors.textSecondary, fontSize: 14, paddingVertical: 18, textAlign: "center" },
+  listRow: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-  },
-  callCircleText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
-  delText: { color: Colors.textSecondary, fontSize: 24 },
-  screenPromptBanner: {
-    backgroundColor: "#0A2540",
-    borderColor: Colors.blue,
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
-    gap: 4,
-  },
-  screenPromptTitle: { color: Colors.blue, fontSize: 13, fontWeight: "700" },
-  promptBtn: { flex: 1, paddingVertical: 9, borderRadius: 10, alignItems: "center" },
-  callBtn: {
-    backgroundColor: Colors.green,
-    paddingHorizontal: 28,
-    paddingVertical: 13,
-    borderRadius: 999,
-    alignItems: "center",
-  },
-  sendBtn: {
-    backgroundColor: Colors.blue,
-    paddingHorizontal: 20,
-    borderRadius: 10,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  delBtn: { padding: 12 },
-  callBtnText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
-  recentCard: { marginBottom: 4 },
-  infoBox: {
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
-    gap: 6,
-  },
-  msgBubble: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 10,
-  },
-  msgOut: {
-    marginLeft: 32,
-    backgroundColor: "#0A2540",
-    borderColor: Colors.blueMuted,
-  },
-  msgIn: {
-    marginRight: 32,
-    backgroundColor: Colors.surface,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.border,
   },
-  badgePill: {
-    fontSize: 10,
+  rowTitle: { color: Colors.textPrimary, fontSize: 16, fontWeight: "600" },
+  rowSub: { color: Colors.textSecondary, fontSize: 12 },
+  blueLink: { color: Colors.blue, fontSize: 13, fontWeight: "600" },
+  infoIcon: { color: Colors.blue, fontSize: 20, paddingHorizontal: 6 },
+  simTag: {
+    color: Colors.textSecondary,
+    fontSize: 9,
     fontWeight: "700",
-    color: "#FFFFFF",
-    backgroundColor: Colors.blue,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    overflow: "hidden",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.border,
+    borderRadius: 4,
+    paddingHorizontal: 4,
   },
-  progressTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: Colors.elevated,
-    overflow: "hidden",
+  segMini: { flexDirection: "row", backgroundColor: Colors.surface, borderRadius: 8, padding: 2 },
+  segMiniBtn: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 6 },
+  segMiniActive: { backgroundColor: Colors.elevated },
+  segMiniText: { color: Colors.textSecondary, fontSize: 12, fontWeight: "600" },
+  favChip: { backgroundColor: Colors.surface, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, marginRight: 8 },
+  favChipText: { color: Colors.textPrimary, fontSize: 13, fontWeight: "500" },
+  sectionSub: { color: Colors.textSecondary, fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 4 },
+  groupRow: { flexDirection: "row", gap: 6 },
+  groupChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: Colors.surface },
+  groupActive: { backgroundColor: Colors.blue },
+  groupText: { color: Colors.textSecondary, fontSize: 10, fontWeight: "700" },
+  myCard: { backgroundColor: Colors.surface, borderRadius: 12, padding: 12, marginVertical: 4 },
+  scrubber: { position: "absolute", right: 2, top: 80, bottom: 16, justifyContent: "space-between", alignItems: "center", width: 18 },
+  scrubLetter: { color: Colors.blue, fontSize: 9, fontWeight: "600" },
+  keypadScreen: { flex: 1, justifyContent: "flex-end", paddingHorizontal: 26, paddingBottom: 18 },
+  keypadHeader: { position: "absolute", top: 10, left: 20, right: 20, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  keypadHeaderTitle: { color: Colors.textSecondary, fontSize: 13, fontWeight: "600" },
+  simPill: { backgroundColor: Colors.surface, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  simPillText: { color: Colors.textPrimary, fontSize: 11, fontWeight: "600" },
+  t9Area: { minHeight: 36, justifyContent: "center", alignItems: "center" },
+  t9Card: { backgroundColor: Colors.surface, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6, alignItems: "center" },
+  t9Match: { color: Colors.textPrimary, fontSize: 13, fontWeight: "600" },
+  t9More: { color: Colors.blue, fontSize: 11, marginTop: 2 },
+  displayWrap: { minHeight: 74, justifyContent: "center", alignItems: "center", gap: 4, marginBottom: 8 },
+  dialNumber: { color: Colors.textPrimary, fontSize: 38, fontWeight: "400", letterSpacing: 1 },
+  addNumLink: { color: Colors.blue, fontSize: 14, fontWeight: "500" },
+  pastePill: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999 },
+  grid: { gap: 14, alignItems: "center" },
+  gridRow: { flexDirection: "row", gap: 22 },
+  padCircle: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    backgroundColor: "rgba(120, 120, 128, 0.2)",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  progressFill: {
-    height: "100%",
-    backgroundColor: Colors.blue,
-  },
+  padDigit: { color: "#FFFFFF", fontSize: 33, fontWeight: "400" },
+  padSub: { color: "rgba(255,255,255,0.65)", fontSize: 9, letterSpacing: 1.5, fontWeight: "700", marginTop: -3 },
+  callRow: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 22, marginTop: 14 },
+  sideSlot: { width: 78, height: 78, alignItems: "center", justifyContent: "center" },
+  callCircle: { width: 78, height: 78, borderRadius: 39, backgroundColor: Colors.green, alignItems: "center", justifyContent: "center" },
+  callCircleText: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
+  backIcon: { color: Colors.textSecondary, fontSize: 24 },
+  vmCard: { backgroundColor: Colors.surface, borderRadius: 12, padding: 12 },
+  scrubberBar: { height: 4, borderRadius: 2, backgroundColor: Colors.elevated, overflow: "hidden" },
+  scrubberFill: { width: "45%", height: "100%", backgroundColor: Colors.blue },
   tabBar: {
     flexDirection: "row",
-    borderTopWidth: 1,
+    backgroundColor: "rgba(20, 20, 22, 0.88)",
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === "ios" ? 10 : 12,
   },
-  tabBtn: { flex: 1, paddingVertical: 14, alignItems: "center" },
-  tabLabel: { fontSize: 10, letterSpacing: 1, color: Colors.textSecondary },
+  tabBtn: { flex: 1, alignItems: "center", justifyContent: "center" },
+  tabLabel: { fontSize: 10, color: Colors.textSecondary, fontWeight: "500" },
   tabActive: { color: Colors.blue, fontWeight: "700" },
-  callContainer: { flex: 1, justifyContent: "space-between", alignItems: "center", padding: 28 },
-  callHeading: { color: Colors.blue, fontSize: 13, letterSpacing: 2, fontWeight: "700", marginTop: 24 },
-  callBadgeWrap: { width: "100%" },
-  callButtons: { flexDirection: "row", gap: 18, marginBottom: 24 },
-  roundBtn: { paddingHorizontal: 24, paddingVertical: 13, borderRadius: 999 },
-  endText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
+  activePill: { backgroundColor: Colors.green, marginHorizontal: 16, marginTop: 6, borderRadius: 999, paddingVertical: 8, alignItems: "center" },
+  activePillText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  screenBanner: { backgroundColor: "#0A2540", marginHorizontal: 14, marginTop: 6, borderRadius: 12, padding: 10, borderWidth: 1, borderColor: Colors.blue },
+  bannerTitle: { color: Colors.blue, fontSize: 12, fontWeight: "700" },
+  bannerBtn: { flex: 1, paddingVertical: 7, borderRadius: 8, alignItems: "center" },
+  bannerBtnText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.72)", justifyContent: "center", padding: 24 },
+  modalCard: { backgroundColor: Colors.surface, borderRadius: 16, padding: 18, gap: 10 },
 });
