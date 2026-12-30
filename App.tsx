@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Linking,
+  Platform,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -16,6 +18,10 @@ import {
   remoteSession,
   type RemoteSessionSnapshot,
 } from "./src/services/remoteSession";
+import {
+  checkForAppUpdate,
+  type UpdateCheckResult,
+} from "./src/services/updater";
 import {
   checkWorkerHealth,
   getRecents,
@@ -57,8 +63,11 @@ export default function App() {
   const [pubKeyInput, setPubKeyInput] = useState("");
   const [registerBusy, setRegisterBusy] = useState(false);
 
-  // Settings health state
+  // Settings health & updater state
   const [healthText, setHealthText] = useState("Not checked");
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [remoteSnap, setRemoteSnap] = useState<RemoteSessionSnapshot>({
     state: "IDLE",
     roomName: null,
@@ -162,6 +171,19 @@ export default function App() {
       setHealthText(h.ok ? `Online (protocol v${h.version ?? 1})` : "Degraded");
     } catch (err) {
       setHealthText(err instanceof Error ? `Offline: ${err.message}` : "Offline");
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setUpdateBusy(true);
+    setUpdateError(null);
+    try {
+      const res = await checkForAppUpdate();
+      setUpdateInfo(res);
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : "Could not check updates.");
+    } finally {
+      setUpdateBusy(false);
     }
   };
 
@@ -370,6 +392,53 @@ export default function App() {
             <TouchableOpacity style={styles.secondaryBtn} onPress={handleHealthCheck}>
               <Text style={styles.goldText}>Check Server Health</Text>
             </TouchableOpacity>
+
+            <View
+              style={[
+                styles.infoBox,
+                {
+                  borderColor: updateInfo?.updateAvailable ? Colors.gold : Colors.border,
+                },
+              ]}
+            >
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Text style={[styles.goldText, { letterSpacing: 1.4 }]}>APP UPDATES</Text>
+                {updateInfo?.updateAvailable ? (
+                  <Text style={{ fontSize: 10, fontWeight: "700", color: Colors.obsidian, backgroundColor: Colors.gold, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 }}>
+                    UPDATE AVAILABLE
+                  </Text>
+                ) : null}
+              </View>
+              <Text style={styles.metaText}>
+                Current: v{APP_VERSION}
+                {updateInfo ? ` · Latest: v${updateInfo.latestVersion}` : ""}
+              </Text>
+              {updateInfo?.sha256 ? (
+                <Text style={[styles.metaText, { fontSize: 10 }]} numberOfLines={1}>
+                  SHA-256: {updateInfo.sha256}
+                </Text>
+              ) : null}
+              {updateError ? <Text style={{ color: Colors.spam, fontSize: 11 }}>{updateError}</Text> : null}
+              <TouchableOpacity
+                disabled={updateBusy}
+                style={[styles.secondaryBtn, { marginTop: 6 }]}
+                onPress={handleCheckUpdate}
+              >
+                <Text style={styles.goldText}>
+                  {updateBusy ? "Checking..." : "Check for Updates"}
+                </Text>
+              </TouchableOpacity>
+              {updateInfo?.updateAvailable ? (
+                <TouchableOpacity
+                  style={[styles.callBtn, { marginTop: 6 }]}
+                  onPress={() => Linking.openURL(updateInfo.downloadUrl)}
+                >
+                  <Text style={styles.goldBtnText}>
+                    Download {Platform.OS === "ios" ? "IPA" : "APK"} (v{updateInfo.latestVersion})
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
 
             <View
               style={[

@@ -1,4 +1,4 @@
-name: Dialer Android APK Build & Release
+name: Dialer Dual-Platform Build & Release
 
 on:
   push:
@@ -10,8 +10,12 @@ permissions:
   contents: write
 
 jobs:
-  build-android-apk:
+  build-android:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      apk_sha256: ${{ steps.pack.outputs.sha256 }}
+      apk_name: ${{ steps.pack.outputs.name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -30,7 +34,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Determine release version
+      - name: Determine version
         id: meta
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -40,22 +44,8 @@ jobs:
             echo "version=${VER}-ci" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Prebuild Android project
-        run: |
-          npx expo prebuild --platform android --non-interactive
-          # Align Kotlin with Compose Compiler 1.5.15 (requires Kotlin 1.9.25).
-          echo "android.kotlinVersion=1.9.25" >> android/gradle.properties
-          node -e '
-            const fs = require("fs");
-            const p = "android/build.gradle";
-            let g = fs.readFileSync(p, "utf8");
-            g = g.replace(/kotlinVersion\s*=\s*["\x27][^"\x27]+["\x27]/g, "kotlinVersion = \"1.9.25\"");
-            g = g.replace(/kotlin-gradle-plugin:[^"\x27)]+/g, "kotlin-gradle-plugin:1.9.25");
-            if (!g.includes("kotlinVersion")) {
-              g = "ext { kotlinVersion = \"1.9.25\" }\n" + g;
-            }
-            fs.writeFileSync(p, g, "utf8");
-          '
+      - name: Prebuild Android project (clean)
+        run: npx expo prebuild --platform android --non-interactive --clean
 
       - name: Configure release signing (if secrets are present)
         env:
@@ -94,16 +84,14 @@ jobs:
                 fs.writeFileSync(p, g, "utf8");
               }
             '
-            echo "SIGNING_MODE=release" >> "$GITHUB_ENV"
-          else
-            echo "SIGNING_MODE=debug-signed" >> "$GITHUB_ENV"
           fi
 
       - name: Build Android release APK
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Package APK & SHA-256 checksum
+      - name: Package APK & SHA-256
+        id: pack
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
@@ -111,20 +99,129 @@ jobs:
           test -n "$SRC_APK" && test -f "$SRC_APK"
           OUT_APK="devpro-dialer-${VERSION}.apk"
           cp "$SRC_APK" "$OUT_APK"
-          sha256sum "$OUT_APK" > "${OUT_APK}.sha256"
+          SHA=$(sha256sum "$OUT_APK" | awk '{print $1}')
+          printf '%s  %s\n' "$SHA" "$OUT_APK" > "${OUT_APK}.sha256"
+          echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "name=${OUT_APK}" >> "$GITHUB_OUTPUT"
           ls -lh "$OUT_APK" "${OUT_APK}.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: devpro-dialer-android-apk
+          name: dialer-android
           path: |
             devpro-dialer-*.apk
             devpro-dialer-*.apk.sha256
 
-      - name: Publish GitHub Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  build-ios:
+    runs-on: macos-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      ipa_sha256: ${{ steps.pack.outputs.sha256 }}
+      ipa_name: ${{ steps.pack.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Determine version
+        id: meta
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            VER=$(node -p "require('./package.json').version")
+            echo "version=${VER}-ci" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prebuild iOS project (clean)
+        run: npx expo prebuild --platform ios --non-interactive --clean
+
+      - name: Build unsigned iOS app
+        working-directory: ios
+        run: |
+          WORKSPACE=$(find . -maxdepth 1 -name "*.xcworkspace" | head -n 1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package unsigned IPA & SHA-256
+        id: pack
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          test -n "$APP_PATH" && test -d "$APP_PATH"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          OUT_IPA="devpro-dialer-${VERSION}-unsigned.ipa"
+          zip -qry "$OUT_IPA" Payload
+          rm -rf Payload
+          SHA=$(shasum -a 256 "$OUT_IPA" | awk '{print $1}')
+          printf '%s  %s\n' "$SHA" "$OUT_IPA" > "${OUT_IPA}.sha256"
+          echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "name=${OUT_IPA}" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT_IPA" "${OUT_IPA}.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dialer-ios
+          path: |
+            devpro-dialer-*-unsigned.ipa
+            devpro-dialer-*-unsigned.ipa.sha256
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-android, build-ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Generate latest.json manifest
+        env:
+          VERSION: ${{ needs.build-android.outputs.version }}
+          APK_NAME: ${{ needs.build-android.outputs.apk_name }}
+          APK_SHA256: ${{ needs.build-android.outputs.apk_sha256 }}
+          IPA_NAME: ${{ needs.build-ios.outputs.ipa_name }}
+          IPA_SHA256: ${{ needs.build-ios.outputs.ipa_sha256 }}
+          REPO: ${{ github.repository }}
+        run: |
+          PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          cat <<EOF > latest.json
+          {
+            "version": "${VERSION}",
+            "android": {
+              "url": "https://github.com/${REPO}/releases/download/v${VERSION}/${APK_NAME}",
+              "sha256": "${APK_SHA256}"
+            },
+            "ios": {
+              "url": "https://github.com/${REPO}/releases/download/v${VERSION}/${IPA_NAME}",
+              "sha256": "${IPA_SHA256}"
+            },
+            "publishedAt": "${PUBLISHED_AT}"
+          }
+          EOF
+          cat latest.json
+
+      - uses: softprops/action-gh-release@v2
         with:
           files: |
-            devpro-dialer-*.apk
-            devpro-dialer-*.apk.sha256
+            latest.json
+            artifacts/dialer-android/*.apk
+            artifacts/dialer-android/*.sha256
+            artifacts/dialer-ios/*.ipa
+            artifacts/dialer-ios/*.sha256
