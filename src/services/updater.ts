@@ -5,13 +5,18 @@
  * native package installer intent via FileProvider content URI (`REQUEST_INSTALL_PACKAGES`).
  */
 
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system";
 import * as IntentLauncher from "expo-intent-launcher";
 import { Linking, Platform } from "react-native";
-import { APP_VERSION } from "../theme";
+import { API_BASE, APP_VERSION } from "../theme";
 
 export const LATEST_MANIFEST_URL =
   "https://github.com/DevPro-CORPORATION/dialer/releases/latest/download/latest.json";
+export const WORKER_UPDATES_CHECK_URL = `${API_BASE}/api/updates/check`;
+
+const LAST_GOOD_KEY = "dialer:lastKnownGoodVersion";
+const PENDING_UPDATE_KEY = "dialer:pendingUpdate";
 
 const FLAG_GRANT_READ_URI_PERMISSION = 1;
 const FLAG_ACTIVITY_NEW_TASK = 268435456;
@@ -59,6 +64,40 @@ export function isNewerVersion(remote: string, current: string): boolean {
 }
 
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
+  // Primary: Worker D1 manifest API.
+  const arch = Platform.OS === "ios" ? "arm64" : "universal";
+  try {
+    const wr = await fetch(
+      `${WORKER_UPDATES_CHECK_URL}?app=dialer&version=${encodeURIComponent(APP_VERSION)}&arch=${arch}`,
+      { headers: { Accept: "application/json" } }
+    );
+    if (wr.ok && wr.status === 200) {
+      const wj = (await wr.json()) as {
+        updateAvailable?: boolean;
+        version?: string;
+        url?: string;
+        sha256?: string;
+        notes?: string;
+        fallbackUrl?: string;
+      };
+      if (wj.version && (wj.url || wj.fallbackUrl)) {
+        const dl = wj.url ?? wj.fallbackUrl!;
+        return {
+          currentVersion: APP_VERSION,
+          latestVersion: wj.version,
+          updateAvailable: Boolean(wj.updateAvailable),
+          androidUrl: dl,
+          iosUrl: dl,
+          downloadUrl: dl,
+          sha256: wj.sha256 ?? "",
+          notes: wj.notes,
+        };
+      }
+    }
+  } catch {
+    // Fall through to GitHub Releases public manifest cleanly.
+  }
+
   const resp = await fetch(LATEST_MANIFEST_URL, {
     headers: { Accept: "application/json" },
   });
@@ -70,6 +109,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
     throw new Error("Invalid latest.json manifest format.");
   }
 
+  await AsyncStorage.setItem(LAST_GOOD_KEY, APP_VERSION);
   const isIos = Platform.OS === "ios";
   return {
     currentVersion: APP_VERSION,
@@ -136,6 +176,10 @@ export async function downloadAndInstallUpdate(
   if (!info.exists || (typeof info.size === "number" && info.size < 100_000)) {
     throw new Error("Downloaded APK is empty or truncated. Keeping current version active.");
   }
+  await AsyncStorage.setItem(
+    PENDING_UPDATE_KEY,
+    JSON.stringify({ version: update.latestVersion, sha256: update.sha256, ts: Date.now() })
+  );
   onProgress?.(100);
 
   const contentUri = await FileSystem.getContentUriAsync(result.uri);

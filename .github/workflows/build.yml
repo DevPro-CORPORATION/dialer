@@ -34,6 +34,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
       - name: Determine version
         id: meta
         run: |
@@ -126,6 +130,8 @@ jobs:
             devpro-dialer-*.apk.sha256
 
   build-ios:
+    # Manual dispatch only so macOS queue times never block Android/macOS releases.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -197,7 +203,7 @@ jobs:
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-android, build-ios]
+    needs: [build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -209,8 +215,6 @@ jobs:
           VERSION: ${{ needs.build-android.outputs.version }}
           APK_NAME: ${{ needs.build-android.outputs.apk_name }}
           APK_SHA256: ${{ needs.build-android.outputs.apk_sha256 }}
-          IPA_NAME: ${{ needs.build-ios.outputs.ipa_name }}
-          IPA_SHA256: ${{ needs.build-ios.outputs.ipa_sha256 }}
           REPO: ${{ github.repository }}
         run: |
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -222,13 +226,13 @@ jobs:
               "sha256": "${APK_SHA256}"
             },
             "ios": {
-              "url": "https://github.com/${REPO}/releases/download/v${VERSION}/${IPA_NAME}",
-              "sha256": "${IPA_SHA256}"
+              "url": "https://github.com/${REPO}/releases/download/v${VERSION}/devpro-dialer-${VERSION}-unsigned.ipa",
+              "sha256": ""
             },
             "publishedAt": "${PUBLISHED_AT}"
           }
           EOF
-          cat latest.json
+          jq . latest.json
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -236,5 +240,3 @@ jobs:
             latest.json
             artifacts/dialer-android/*.apk
             artifacts/dialer-android/*.sha256
-            artifacts/dialer-ios/*.ipa
-            artifacts/dialer-ios/*.sha256
