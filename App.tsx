@@ -9,6 +9,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  Vibration,
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
@@ -105,6 +106,9 @@ export default function App() {
   const [updateProgress, setUpdateProgress] = useState<number | null>(null);
   const [updateNote, setUpdateNote] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [pairCodeInput, setPairCodeInput] = useState("");
+  const [pairBusy, setPairBusy] = useState(false);
+  const [pairStatus, setPairStatus] = useState<string | null>(null);
   const [tick, setTick] = useState(Date.now());
   const [remoteSnap, setRemoteSnap] = useState<RemoteSessionSnapshot>({
     state: "IDLE",
@@ -113,6 +117,7 @@ export default function App() {
     roomName: null,
     pendingScreenRoom: null,
     tokenReady: false,
+    incomingCall: null,
     consentDuration: null,
     consentExpiresAt: null,
     lastError: null,
@@ -153,6 +158,26 @@ export default function App() {
       remoteSession.disconnect();
     };
   }, []);
+
+  // Looping vibration & full-screen Accept/Decline UI for incoming CALL_RING.
+  useEffect(() => {
+    if (remoteSnap.incomingCall) {
+      Vibration.vibrate([0, 800, 600], true);
+      setActivePeer({
+        number: remoteSnap.incomingCall.fromId,
+        ownerName: remoteSnap.incomingCall.fromId,
+        status: "VERIFIED",
+        spamReports: 0,
+        updatedAt: remoteSnap.incomingCall.ts,
+      });
+      setCallScreen("incoming");
+    } else {
+      Vibration.cancel();
+    }
+    return () => {
+      Vibration.cancel();
+    };
+  }, [remoteSnap.incomingCall]);
 
   // Live countdown tick for timed consent memory.
   useEffect(() => {
@@ -363,7 +388,13 @@ export default function App() {
             {callScreen === "incoming" ? (
               <TouchableOpacity
                 style={[styles.roundBtn, { backgroundColor: Colors.green }]}
-                onPress={() => setCallScreen("active")}
+                onPress={() => {
+                  Vibration.cancel();
+                  if (remoteSnap.incomingCall) {
+                    remoteSession.respondToCall(remoteSnap.incomingCall, true);
+                  }
+                  setCallScreen("active");
+                }}
               >
                 <Text style={styles.callBtnText}>Answer</Text>
               </TouchableOpacity>
@@ -371,6 +402,10 @@ export default function App() {
             <TouchableOpacity
               style={[styles.roundBtn, { backgroundColor: Colors.red }]}
               onPress={() => {
+                Vibration.cancel();
+                if (remoteSnap.incomingCall) {
+                  remoteSession.respondToCall(remoteSnap.incomingCall, false);
+                }
                 setCallScreen("none");
                 setActivePeer(null);
               }}
@@ -623,6 +658,48 @@ export default function App() {
             <TouchableOpacity style={styles.secondaryBtn} onPress={handleHealthCheck}>
               <Text style={styles.accentText}>Check Server Health</Text>
             </TouchableOpacity>
+
+            {/* Device Pairing Code */}
+            <View style={styles.infoBox}>
+              <Text style={[styles.accentText, { letterSpacing: 1.2 }]}>
+                PAIR WITH ADMIN CONSOLE
+              </Text>
+              <Text style={styles.metaText}>
+                Enter the 6-char pairing code from VOIP Admin Settings to enroll a persistent Wire ID.
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <TextInput
+                  value={pairCodeInput}
+                  onChangeText={setPairCodeInput}
+                  autoCapitalize="characters"
+                  placeholder="PAIR CODE"
+                  placeholderTextColor={Colors.textSecondary}
+                  style={[styles.input, { flex: 1 }]}
+                />
+                <TouchableOpacity
+                  disabled={pairBusy || pairCodeInput.trim().length < 4}
+                  style={[styles.sendBtn, pairCodeInput.trim().length < 4 ? { opacity: 0.45 } : null]}
+                  onPress={async () => {
+                    setPairBusy(true);
+                    setPairStatus(null);
+                    try {
+                      const assigned = await remoteSession.claimPairingCode(pairCodeInput);
+                      setDeviceId(assigned);
+                      setIdentity(assigned);
+                      setPairCodeInput("");
+                      setPairStatus(`Paired as ${assigned} (room: scr-${assigned})`);
+                    } catch (err) {
+                      setPairStatus(err instanceof Error ? err.message : "Pairing failed.");
+                    } finally {
+                      setPairBusy(false);
+                    }
+                  }}
+                >
+                  <Text style={styles.callBtnText}>{pairBusy ? "…" : "Pair"}</Text>
+                </TouchableOpacity>
+              </View>
+              {pairStatus ? <Text style={styles.statusNote}>{pairStatus}</Text> : null}
+            </View>
 
             {/* Permissions Setup Checklist */}
             <PermissionsChecklist />

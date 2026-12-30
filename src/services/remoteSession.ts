@@ -26,6 +26,13 @@ export interface SavedConsent {
   updatedAt: number;
 }
 
+export interface IncomingCallInfo {
+  callId: string;
+  fromId: string;
+  livekitRoom: string;
+  ts: number;
+}
+
 export interface RemoteSessionSnapshot {
   state: RemoteSessionState;
   wsConnected: boolean;
@@ -33,6 +40,7 @@ export interface RemoteSessionSnapshot {
   roomName: string | null;
   pendingScreenRoom: string | null;
   tokenReady: boolean;
+  incomingCall: IncomingCallInfo | null;
   consentDuration: ConsentDuration | null;
   consentExpiresAt: number | null;
   lastError: string | null;
@@ -78,6 +86,7 @@ export class ConsentRemoteSession {
     roomName: null,
     pendingScreenRoom: null,
     tokenReady: false,
+    incomingCall: null,
     consentDuration: null,
     consentExpiresAt: null,
     lastError: null,
@@ -201,6 +210,33 @@ export class ConsentRemoteSession {
     this.emit({ pendingScreenRoom: null, lastCommand: "Screen share request dismissed." });
   }
 
+  respondToCall(call: IncomingCallInfo, accept: boolean) {
+    this.sendJson(accept ? "CALL_ACCEPT" : "CALL_HANGUP", {
+      callId: call.callId,
+      targetDeviceId: call.fromId,
+      livekitRoom: call.livekitRoom,
+      reason: accept ? "accepted" : "declined",
+    });
+    this.emit({ incomingCall: null, lastCommand: accept ? `Accepted call from ${call.fromId}` : `Declined call from ${call.fromId}` });
+  }
+
+  async claimPairingCode(code: string, label?: string): Promise<string> {
+    const resp = await fetch(`${API_BASE}/api/pair/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: code.trim().toUpperCase(), platform: Platform.OS, label }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; deviceId?: string; error?: string };
+    if (!resp.ok || !data.deviceId) {
+      throw new Error(data.error || `Pairing failed (HTTP ${resp.status})`);
+    }
+    await AsyncStorage.setItem(DEVICE_ID_KEY, data.deviceId);
+    this.deviceId = data.deviceId;
+    this.disconnect();
+    await this.connect(data.deviceId);
+    return data.deviceId;
+  }
+
   async connect(preferredIdentity?: string | null) {
     const devId = await getOrCreateDeviceId(preferredIdentity);
     this.deviceId = devId;
@@ -307,6 +343,21 @@ export class ConsentRemoteSession {
           ) {
             this.emit({ state: serverState as RemoteSessionState });
           }
+          return;
+        }
+        if (msg.type === "CALL_RING" && msg.payload) {
+          this.emit({
+            incomingCall: {
+              callId: String(msg.payload.callId ?? `call-${Date.now()}`),
+              fromId: String((msg as { deviceId?: string }).deviceId ?? msg.payload.fromId ?? "caller"),
+              livekitRoom: String(msg.payload.livekitRoom ?? `call-${this.deviceId ?? "device"}`),
+              ts: Date.now(),
+            },
+          });
+          return;
+        }
+        if (msg.type === "CALL_HANGUP") {
+          this.emit({ incomingCall: null, lastCommand: "Call ended." });
           return;
         }
         if (msg.type === "SCREEN_START") {
