@@ -1,0 +1,22 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+
+# Dependencies & build outputs
+node_modules/
+.expo/
+dist/
+web-build/
+android/app/build/
+ios/build/
+*.apk
+*.aab
+*.ipa
+.DS_Store

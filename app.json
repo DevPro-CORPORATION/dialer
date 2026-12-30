@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "DevPro Dialer",
+    "slug": "devpro-dialer",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0A0A0A",
+    "android": {
+      "package": "com.devpro.dialer",
+      "permissions": ["INTERNET", "RECORD_AUDIO", "CALL_PHONE"]
+    },
+    "ios": {
+      "bundleIdentifier": "com.devpro.dialer",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Microphone access is required for VoIP calls."
+      }
+    }
+  }
+}
