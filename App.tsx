@@ -207,14 +207,14 @@ export default function App() {
           <View style={styles.callButtons}>
             {callScreen === "incoming" ? (
               <TouchableOpacity
-                style={[styles.roundBtn, { backgroundColor: Colors.gold }]}
+                style={[styles.roundBtn, { backgroundColor: Colors.green }]}
                 onPress={() => setCallScreen("active")}
               >
-                <Text style={styles.goldBtnText}>Answer</Text>
+                <Text style={styles.callBtnText}>Answer</Text>
               </TouchableOpacity>
             ) : null}
             <TouchableOpacity
-              style={[styles.roundBtn, { backgroundColor: Colors.spam }]}
+              style={[styles.roundBtn, { backgroundColor: Colors.red }]}
               onPress={() => {
                 setCallScreen("none");
                 setActivePeer(null);
@@ -250,7 +250,7 @@ export default function App() {
             />
             <View style={styles.lookupRow}>
               <TouchableOpacity style={styles.secondaryBtn} onPress={() => runLookup(dialInput)}>
-                <Text style={styles.goldText}>Lookup Caller ID</Text>
+                <Text style={styles.accentText}>Lookup Caller ID</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.secondaryBtn}
@@ -260,7 +260,7 @@ export default function App() {
               </TouchableOpacity>
             </View>
 
-            {lookupBusy ? <ActivityIndicator color={Colors.gold} /> : null}
+            {lookupBusy ? <ActivityIndicator color={Colors.blue} /> : null}
             {lookupResult ? (
               <TrustBadge
                 result={lookupResult}
@@ -290,7 +290,7 @@ export default function App() {
                 style={styles.callBtn}
                 onPress={() => startCall(dialInput, "active")}
               >
-                <Text style={styles.goldBtnText}>Call</Text>
+                <Text style={styles.callBtnText}>Call</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.delBtn}
@@ -373,7 +373,7 @@ export default function App() {
               style={styles.callBtn}
               onPress={handleRegister}
             >
-              <Text style={styles.goldBtnText}>
+              <Text style={styles.callBtnText}>
                 {registerBusy ? "Registering..." : "Claim wire# Identity"}
               </Text>
             </TouchableOpacity>
@@ -390,21 +390,21 @@ export default function App() {
               <Text style={styles.metaText}>Identity: {identity ?? "Not registered"}</Text>
             </View>
             <TouchableOpacity style={styles.secondaryBtn} onPress={handleHealthCheck}>
-              <Text style={styles.goldText}>Check Server Health</Text>
+              <Text style={styles.accentText}>Check Server Health</Text>
             </TouchableOpacity>
 
             <View
               style={[
                 styles.infoBox,
                 {
-                  borderColor: updateInfo?.updateAvailable ? Colors.gold : Colors.border,
+                  borderColor: updateInfo?.updateAvailable ? Colors.blue : Colors.border,
                 },
               ]}
             >
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={[styles.goldText, { letterSpacing: 1.4 }]}>APP UPDATES</Text>
+                <Text style={[styles.accentText, { letterSpacing: 1.4 }]}>APP UPDATES</Text>
                 {updateInfo?.updateAvailable ? (
-                  <Text style={{ fontSize: 10, fontWeight: "700", color: Colors.obsidian, backgroundColor: Colors.gold, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 }}>
+                  <Text style={{ fontSize: 10, fontWeight: "700", color: "#FFFFFF", backgroundColor: Colors.blue, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 }}>
                     UPDATE AVAILABLE
                   </Text>
                 ) : null}
@@ -418,13 +418,13 @@ export default function App() {
                   SHA-256: {updateInfo.sha256}
                 </Text>
               ) : null}
-              {updateError ? <Text style={{ color: Colors.spam, fontSize: 11 }}>{updateError}</Text> : null}
+              {updateError ? <Text style={{ color: Colors.red, fontSize: 11 }}>{updateError}</Text> : null}
               <TouchableOpacity
                 disabled={updateBusy}
                 style={[styles.secondaryBtn, { marginTop: 6 }]}
                 onPress={handleCheckUpdate}
               >
-                <Text style={styles.goldText}>
+                <Text style={styles.accentText}>
                   {updateBusy ? "Checking..." : "Check for Updates"}
                 </Text>
               </TouchableOpacity>
@@ -433,7 +433,7 @@ export default function App() {
                   style={[styles.callBtn, { marginTop: 6 }]}
                   onPress={() => Linking.openURL(updateInfo.downloadUrl)}
                 >
-                  <Text style={styles.goldBtnText}>
+                  <Text style={styles.callBtnText}>
                     Download {Platform.OS === "ios" ? "IPA" : "APK"} (v{updateInfo.latestVersion})
                   </Text>
                 </TouchableOpacity>
@@ -446,14 +446,14 @@ export default function App() {
                 {
                   borderColor:
                     remoteSnap.state === "ACTIVE" || remoteSnap.state === "CONNECTING"
-                      ? Colors.gold
+                      ? Colors.blue
                       : remoteSnap.state === "ERROR"
-                        ? Colors.spam
+                        ? Colors.red
                         : Colors.border,
                 },
               ]}
             >
-              <Text style={[styles.goldText, { letterSpacing: 1.4 }]}>
+              <Text style={[styles.accentText, { letterSpacing: 1.4 }]}>
                 REMOTE SESSION · {remoteSnap.state}
               </Text>
               <Text style={styles.metaText}>
@@ -463,17 +463,17 @@ export default function App() {
               </Text>
               {remoteSnap.state === "ACTIVE" || remoteSnap.state === "CONNECTING" ? (
                 <TouchableOpacity
-                  style={[styles.roundBtn, { backgroundColor: Colors.spam, marginTop: 8, alignItems: "center" }]}
+                  style={[styles.roundBtn, { backgroundColor: Colors.red, marginTop: 8, alignItems: "center" }]}
                   onPress={() => remoteSession.stop("Stopped by user")}
                 >
                   <Text style={styles.endText}>Stop Sharing</Text>
                 </TouchableOpacity>
               ) : (
                 <TouchableOpacity
-                  style={[styles.secondaryBtn, { marginTop: 8, borderColor: Colors.gold }]}
+                  style={[styles.secondaryBtn, { marginTop: 8, borderColor: Colors.blue }]}
                   onPress={promptStartRemoteShare}
                 >
-                  <Text style={styles.goldText}>Start Remote Share (Consent)</Text>
+                  <Text style={styles.accentText}>Start Remote Share (Consent)</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -506,11 +506,11 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     backgroundColor: Colors.surface,
   },
-  brand: { color: Colors.gold, fontSize: 13, fontWeight: "700", letterSpacing: 2 },
+  brand: { color: Colors.blue, fontSize: 13, fontWeight: "700", letterSpacing: 2 },
   idPill: { color: Colors.textSecondary, fontSize: 11 },
   body: { padding: 18, gap: 12 },
   section: { gap: 12 },
-  title: { color: Colors.gold, fontSize: 20, fontWeight: "600" },
+  title: { color: Colors.blue, fontSize: 20, fontWeight: "600" },
   input: {
     backgroundColor: Colors.surface,
     borderColor: Colors.border,
@@ -531,9 +531,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     alignItems: "center",
   },
-  goldText: { color: Colors.gold, fontSize: 12, fontWeight: "600" },
+  accentText: { color: Colors.blue, fontSize: 12, fontWeight: "600" },
   metaText: { color: Colors.textSecondary, fontSize: 12 },
-  statusNote: { color: Colors.gold, fontSize: 12, textAlign: "center" },
+  statusNote: { color: Colors.blue, fontSize: 12, textAlign: "center" },
   pad: { gap: 12, alignItems: "center", marginTop: 8 },
   padRow: { flexDirection: "row", gap: 20 },
   key: {
@@ -549,14 +549,13 @@ const styles = StyleSheet.create({
   keyText: { color: Colors.textPrimary, fontSize: 26 },
   callRow: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 20, marginTop: 8 },
   callBtn: {
-    backgroundColor: Colors.gold,
-    paddingHorizontal: 36,
+    backgroundColor: Colors.green, paddingHorizontal: 36,
     paddingVertical: 14,
     borderRadius: 999,
     alignItems: "center",
   },
   delBtn: { padding: 12 },
-  goldBtnText: { color: Colors.obsidian, fontSize: 14, fontWeight: "700" },
+  callBtnText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
   recentCard: { marginBottom: 4 },
   infoBox: {
     backgroundColor: Colors.surface,
@@ -574,9 +573,9 @@ const styles = StyleSheet.create({
   },
   tabBtn: { flex: 1, paddingVertical: 14, alignItems: "center" },
   tabLabel: { fontSize: 10, letterSpacing: 1, color: Colors.textSecondary },
-  tabActive: { color: Colors.gold, fontWeight: "700" },
+  tabActive: { color: Colors.blue, fontWeight: "700" },
   callContainer: { flex: 1, justifyContent: "space-between", alignItems: "center", padding: 28 },
-  callHeading: { color: Colors.gold, fontSize: 13, letterSpacing: 2, fontWeight: "700", marginTop: 24 },
+  callHeading: { color: Colors.blue, fontSize: 13, letterSpacing: 2, fontWeight: "700", marginTop: 24 },
   callBadgeWrap: { width: "100%" },
   callButtons: { flexDirection: "row", gap: 18, marginBottom: 24 },
   roundBtn: { paddingHorizontal: 28, paddingVertical: 14, borderRadius: 999 },

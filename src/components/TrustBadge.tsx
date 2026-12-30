@@ -20,11 +20,11 @@ export function TrustBadge({ result, compact = false, onReport, reporting = fals
       ? "SPAM / SUSPECTED"
       : "UNKNOWN";
 
-  const badgeColor = isVerified ? Colors.gold : isSpam ? Colors.spam : Colors.textSecondary;
+  const badgeColor = isVerified ? Colors.blue : isSpam ? Colors.red : Colors.textSecondary;
   const bgColor = isVerified
-    ? "rgba(212,175,55,0.12)"
+    ? "rgba(0,122,255,0.12)"
     : isSpam
-      ? Colors.spamBg
+      ? Colors.redBg
       : Colors.unknownBg;
 
   return (
@@ -77,8 +77,8 @@ const styles = StyleSheet.create({
   meta: { fontSize: 11, color: Colors.textSecondary },
   actions: { flexDirection: "row", gap: 8, marginTop: 8 },
   btn: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: "center", borderWidth: 1 },
-  spamBtn: { borderColor: Colors.spam, backgroundColor: "rgba(180,83,83,0.12)" },
-  safeBtn: { borderColor: Colors.goldMuted, backgroundColor: "rgba(212,175,55,0.1)" },
-  spamText: { fontSize: 12, fontWeight: "600", color: Colors.spam },
-  safeText: { fontSize: 12, fontWeight: "600", color: Colors.gold },
+  spamBtn: { borderColor: Colors.red, backgroundColor: "rgba(255,59,48,0.12)" },
+  safeBtn: { borderColor: Colors.blueMuted, backgroundColor: "rgba(0,122,255,0.12)" },
+  spamText: { fontSize: 12, fontWeight: "600", color: Colors.red },
+  safeText: { fontSize: 12, fontWeight: "600", color: Colors.blue },
 });
