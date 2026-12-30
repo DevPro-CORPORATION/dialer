@@ -8,13 +8,20 @@
     "backgroundColor": "#0A0A0A",
     "android": {
       "package": "com.devpro.dialer",
-      "permissions": ["INTERNET", "RECORD_AUDIO", "CALL_PHONE"]
+      "permissions": [
+        "INTERNET",
+        "RECORD_AUDIO",
+        "CALL_PHONE"
+      ]
     },
     "ios": {
       "bundleIdentifier": "com.devpro.dialer",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Microphone access is required for VoIP calls."
       }
-    }
+    },
+    "plugins": [
+      "expo-asset"
+    ]
   }
 }

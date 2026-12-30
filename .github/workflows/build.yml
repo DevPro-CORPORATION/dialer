@@ -1,34 +1,116 @@
-name: Dialer CI
+name: Dialer Android APK Build & Release
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
-  typecheck:
+  build-android-apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-      - run: npm install
-      - run: npm run typecheck
 
-  android-export:
-    needs: typecheck
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - run: npm install
-      - run: npx expo export --platform android --output-dir dist-android
+          cache: npm
+
+      - name: Install dependencies & typecheck
+        run: |
+          npm ci
+          npx tsc --noEmit
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Determine release version
+        id: meta
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            VER=$(node -p "require('./package.json').version")
+            echo "version=${VER}-ci" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prebuild Android project
+        run: npx expo prebuild --platform android --non-interactive
+
+      - name: Configure release signing (if secrets are present)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/app/release.jks
+            cat <<EOF >> android/gradle.properties
+          MYAPP_RELEASE_STORE_FILE=release.jks
+          MYAPP_RELEASE_KEY_ALIAS=${KEY_ALIAS}
+          MYAPP_RELEASE_STORE_PASSWORD=${KEYSTORE_PASS}
+          MYAPP_RELEASE_KEY_PASSWORD=${KEY_PASS}
+          EOF
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/build.gradle";
+              let g = fs.readFileSync(p, "utf8");
+              if (!g.includes("MYAPP_RELEASE_STORE_FILE")) {
+                const block = `
+                  release {
+                    if (project.hasProperty("MYAPP_RELEASE_STORE_FILE")) {
+                      storeFile file(MYAPP_RELEASE_STORE_FILE)
+                      storePassword MYAPP_RELEASE_STORE_PASSWORD
+                      keyAlias MYAPP_RELEASE_KEY_ALIAS
+                      keyPassword MYAPP_RELEASE_KEY_PASSWORD
+                    }
+                  }`;
+                g = g.replace(/signingConfigs\s*\{/, "signingConfigs {" + block);
+                g = g.replace(
+                  /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
+                  "$1signingConfig signingConfigs.release"
+                );
+                fs.writeFileSync(p, g, "utf8");
+              }
+            '
+            echo "SIGNING_MODE=release" >> "$GITHUB_ENV"
+          else
+            echo "SIGNING_MODE=debug-signed" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Android release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Package APK & SHA-256 checksum
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          SRC_APK=$(find android/app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" | sort | head -n 1)
+          test -n "$SRC_APK" && test -f "$SRC_APK"
+          OUT_APK="devpro-dialer-${VERSION}.apk"
+          cp "$SRC_APK" "$OUT_APK"
+          sha256sum "$OUT_APK" > "${OUT_APK}.sha256"
+          ls -lh "$OUT_APK" "${OUT_APK}.sha256"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: dialer-android-bundle
-          path: dist-android
+          name: devpro-dialer-android-apk
+          path: |
+            devpro-dialer-*.apk
+            devpro-dialer-*.apk.sha256
+
+      - name: Publish GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            devpro-dialer-*.apk
+            devpro-dialer-*.apk.sha256
