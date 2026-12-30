@@ -14,4 +14,4 @@ export const Colors = {
 } as const;
 
 export const API_BASE = "https://voip-cluster-hub.som-ceo-0704.workers.dev";
-export const APP_VERSION = "1.0.4";
+export const APP_VERSION = "1.0.5";

@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { PermissionsChecklist } from "./src/components/PermissionsChecklist";
 import { TrustBadge } from "./src/components/TrustBadge";
 import {
   fetchMessages,
@@ -27,6 +28,7 @@ import {
 import {
   checkForAppUpdate,
   downloadAndInstallUpdate,
+  openManualDownload,
   type UpdateCheckResult,
 } from "./src/services/updater";
 import {
@@ -45,11 +47,27 @@ import { APP_VERSION, Colors } from "./src/theme";
 type Tab = "keypad" | "recents" | "messages" | "settings";
 type CallScreen = "none" | "incoming" | "active";
 
-const KEYS = [
-  ["1", "2", "3"],
-  ["4", "5", "6"],
-  ["7", "8", "9"],
-  ["*", "0", "#"],
+const KEYPAD_ROWS: Array<Array<{ digit: string; sub: string }>> = [
+  [
+    { digit: "1", sub: "" },
+    { digit: "2", sub: "ABC" },
+    { digit: "3", sub: "DEF" },
+  ],
+  [
+    { digit: "4", sub: "GHI" },
+    { digit: "5", sub: "JKL" },
+    { digit: "6", sub: "MNO" },
+  ],
+  [
+    { digit: "7", sub: "PQRS" },
+    { digit: "8", sub: "TUV" },
+    { digit: "9", sub: "WXYZ" },
+  ],
+  [
+    { digit: "*", sub: "" },
+    { digit: "0", sub: "+" },
+    { digit: "#", sub: "" },
+  ],
 ];
 
 export default function App() {
@@ -93,6 +111,8 @@ export default function App() {
     wsConnected: false,
     deviceId: null,
     roomName: null,
+    pendingScreenRoom: null,
+    tokenReady: false,
     consentDuration: null,
     consentExpiresAt: null,
     lastError: null,
@@ -111,6 +131,12 @@ export default function App() {
       const recs = await getRecents();
       if (active) setRecents(recs);
       await remoteSession.connect(savedId);
+      // Silent background update check on launch (never interrupts UI on error).
+      checkForAppUpdate()
+        .then((res) => {
+          if (active) setUpdateInfo(res);
+        })
+        .catch(() => {});
     })();
 
     const unSub = remoteSession.subscribe(setRemoteSnap);
@@ -376,16 +402,52 @@ export default function App() {
       </View>
 
       <ScrollView contentContainerStyle={styles.body}>
+        {remoteSnap.pendingScreenRoom ? (
+          <View style={styles.screenPromptBanner}>
+            <Text style={styles.screenPromptTitle}>
+              Screen Share Requested ({remoteSnap.pendingScreenRoom})
+            </Text>
+            <Text style={styles.metaText}>
+              {Platform.OS === "ios"
+                ? "iOS blocks background screen capture. Tap Allow to acknowledge or use ReplayKit Broadcast."
+                : "Tap Allow to issue a room-locked LiveKit token and start sharing transparently."}
+            </Text>
+            <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
+              <TouchableOpacity
+                style={[styles.promptBtn, { backgroundColor: Colors.green }]}
+                onPress={promptConsentOptions}
+              >
+                <Text style={styles.callBtnText}>Allow / Start Share</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.promptBtn, { backgroundColor: Colors.elevated, borderWidth: 1, borderColor: Colors.border }]}
+                onPress={() => remoteSession.dismissScreenPrompt()}
+              >
+                <Text style={styles.metaText}>Decline</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+
         {tab === "keypad" ? (
-          <View style={styles.section}>
+          <View style={styles.keypadWrap}>
+            <View style={styles.dialDisplay}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={dialInput ? styles.dialDigits : styles.dialPlaceholder}
+              >
+                {dialInput || "Enter number or wire#"}
+              </Text>
+            </View>
             <TextInput
               value={dialInput}
               onChangeText={setDialInput}
-              placeholder="wire#number, @handle, or phone"
+              placeholder="Type wire#number, @handle, or digits"
               placeholderTextColor={Colors.textSecondary}
-              style={styles.input}
+              style={styles.inputCompact}
             />
-            <TouchableOpacity style={styles.secondaryBtn} onPress={() => runLookup(dialInput)}>
+            <TouchableOpacity style={styles.lookupChip} onPress={() => runLookup(dialInput)}>
               <Text style={styles.accentText}>Lookup Caller ID</Text>
             </TouchableOpacity>
 
@@ -399,15 +461,17 @@ export default function App() {
             ) : null}
 
             <View style={styles.pad}>
-              {KEYS.map((row) => (
-                <View key={row.join("")} style={styles.padRow}>
-                  {row.map((digit) => (
+              {KEYPAD_ROWS.map((row, rIdx) => (
+                <View key={rIdx} style={styles.padRow}>
+                  {row.map((item) => (
                     <TouchableOpacity
-                      key={digit}
+                      key={item.digit}
+                      activeOpacity={0.65}
                       style={styles.key}
-                      onPress={() => setDialInput((prev) => prev + digit)}
+                      onPress={() => setDialInput((prev) => prev + item.digit)}
                     >
-                      <Text style={styles.keyText}>{digit}</Text>
+                      <Text style={styles.keyText}>{item.digit}</Text>
+                      {item.sub ? <Text style={styles.keySub}>{item.sub}</Text> : <View style={{ height: 11 }} />}
                     </TouchableOpacity>
                   ))}
                 </View>
@@ -415,17 +479,19 @@ export default function App() {
             </View>
 
             <View style={styles.callRow}>
+              <View style={styles.sideSlot} />
               <TouchableOpacity
-                style={styles.callBtn}
+                activeOpacity={0.75}
+                style={styles.nativeCallCircle}
                 onPress={() => startCall(dialInput, "active")}
               >
-                <Text style={styles.callBtnText}>Call</Text>
+                <Text style={styles.callCircleText}>Call</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={styles.delBtn}
+                style={styles.sideSlot}
                 onPress={() => setDialInput((prev) => prev.slice(0, -1))}
               >
-                <Text style={styles.metaText}>⌫</Text>
+                <Text style={styles.delText}>{dialInput ? "⌫" : ""}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -558,6 +624,9 @@ export default function App() {
               <Text style={styles.accentText}>Check Server Health</Text>
             </TouchableOpacity>
 
+            {/* Permissions Setup Checklist */}
+            <PermissionsChecklist />
+
             {/* Remote Session w/ Timed Consent Memory */}
             <View
               style={[
@@ -647,17 +716,25 @@ export default function App() {
                 </Text>
               </TouchableOpacity>
               {updateInfo?.updateAvailable ? (
-                <TouchableOpacity
-                  disabled={updateInstalling}
-                  style={[styles.callBtn, { marginTop: 6 }]}
-                  onPress={handleInstallUpdate}
-                >
-                  <Text style={styles.callBtnText}>
-                    {updateInstalling
-                      ? "Downloading..."
-                      : `Download & Install ${Platform.OS === "ios" ? "IPA" : "APK"} (v${updateInfo.latestVersion})`}
-                  </Text>
-                </TouchableOpacity>
+                <View style={{ gap: 6, marginTop: 6 }}>
+                  <TouchableOpacity
+                    disabled={updateInstalling}
+                    style={styles.callBtn}
+                    onPress={handleInstallUpdate}
+                  >
+                    <Text style={styles.callBtnText}>
+                      {updateInstalling
+                        ? "Downloading..."
+                        : `Download & Install ${Platform.OS === "ios" ? "IPA" : "APK"} (v${updateInfo.latestVersion})`}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.secondaryBtn}
+                    onPress={() => openManualDownload(updateInfo)}
+                  >
+                    <Text style={styles.accentText}>Manual Download Fallback / Retry</Text>
+                  </TouchableOpacity>
+                </View>
               ) : null}
             </View>
 
@@ -758,20 +835,66 @@ const styles = StyleSheet.create({
   accentText: { color: Colors.blue, fontSize: 12, fontWeight: "600" },
   metaText: { color: Colors.textSecondary, fontSize: 12 },
   statusNote: { color: Colors.blue, fontSize: 12, textAlign: "center" },
-  pad: { gap: 12, alignItems: "center", marginTop: 8 },
-  padRow: { flexDirection: "row", gap: 20 },
+  pad: { gap: 14, alignItems: "center", marginTop: 10 },
+  padRow: { flexDirection: "row", gap: 22 },
   key: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: Colors.elevated,
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    backgroundColor: Colors.surface,
     borderColor: Colors.border,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
   },
-  keyText: { color: Colors.textPrimary, fontSize: 26 },
-  callRow: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 20, marginTop: 8 },
+  keyText: { color: Colors.textPrimary, fontSize: 30, fontWeight: "400" },
+  keySub: { color: Colors.textSecondary, fontSize: 9, letterSpacing: 1.4, fontWeight: "600", marginTop: -2 },
+  keypadWrap: { alignItems: "center", gap: 10, paddingTop: 6 },
+  dialDisplay: { minHeight: 46, justifyContent: "center", alignItems: "center", paddingHorizontal: 12 },
+  dialDigits: { color: Colors.textPrimary, fontSize: 32, fontWeight: "500", letterSpacing: 1 },
+  dialPlaceholder: { color: Colors.textSecondary, fontSize: 16 },
+  inputCompact: {
+    width: "100%",
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 10,
+    color: Colors.textPrimary,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+    textAlign: "center",
+  },
+  lookupChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: Colors.blueMuted,
+    backgroundColor: "#0A2540",
+  },
+  callRow: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 22, marginTop: 12 },
+  sideSlot: { width: 74, height: 74, alignItems: "center", justifyContent: "center" },
+  nativeCallCircle: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    backgroundColor: Colors.green,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callCircleText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
+  delText: { color: Colors.textSecondary, fontSize: 24 },
+  screenPromptBanner: {
+    backgroundColor: "#0A2540",
+    borderColor: Colors.blue,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    gap: 4,
+  },
+  screenPromptTitle: { color: Colors.blue, fontSize: 13, fontWeight: "700" },
+  promptBtn: { flex: 1, paddingVertical: 9, borderRadius: 10, alignItems: "center" },
   callBtn: {
     backgroundColor: Colors.green,
     paddingHorizontal: 28,

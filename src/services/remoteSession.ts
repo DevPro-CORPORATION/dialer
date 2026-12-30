@@ -7,7 +7,8 @@
  * - Remote screen capture ALWAYS requires explicit user confirmation first.
  * - Re-granting consent transitions cleanly from IDLE / STOPPED / REVOKED / DENIED
  *   back to ACTIVE (never sticks on REVOKED).
- * - Users can immediately terminate and revoke consent with one tap.
+ * - Handles SCREEN_START, SCREEN_STOP, TOUCH_INPUT, NAV_ACTION, TEXT_INPUT, and
+ *   CLIPBOARD_SYNC visibly (no silently swallowed commands).
  */
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -21,7 +22,7 @@ export type ConsentDuration = "5m" | "60m" | "until_changed" | "deny";
 export interface SavedConsent {
   state: "ACTIVE" | "DENIED" | "REVOKED" | "STOPPED";
   duration: ConsentDuration;
-  expiresAt: number | null; // null when "until_changed"
+  expiresAt: number | null;
   updatedAt: number;
 }
 
@@ -30,6 +31,8 @@ export interface RemoteSessionSnapshot {
   wsConnected: boolean;
   deviceId: string | null;
   roomName: string | null;
+  pendingScreenRoom: string | null;
+  tokenReady: boolean;
   consentDuration: ConsentDuration | null;
   consentExpiresAt: number | null;
   lastError: string | null;
@@ -73,6 +76,8 @@ export class ConsentRemoteSession {
     wsConnected: false,
     deviceId: null,
     roomName: null,
+    pendingScreenRoom: null,
+    tokenReady: false,
     consentDuration: null,
     consentExpiresAt: null,
     lastError: null,
@@ -121,6 +126,8 @@ export class ConsentRemoteSession {
     this.emit({
       state: "IDLE",
       roomName: null,
+      pendingScreenRoom: null,
+      tokenReady: false,
       consentDuration: null,
       consentExpiresAt: null,
       lastCommand: "Timed consent expired.",
@@ -137,21 +144,69 @@ export class ConsentRemoteSession {
       try {
         this.ws.send(JSON.stringify({ type, payload }));
       } catch {
-        // Ignore transient send error; reconnect handles recovery.
+        // Reconnect handles transient errors.
       }
     }
   }
 
   /**
-   * Initializes presence socket & restores any unexpired saved consent choice.
+   * Requests a scoped room-locked LiveKit screen-share token from the Worker
+   * for `scr-<deviceId>`. Surfaces errors visibly in the Remote Session card.
    */
+  async prepareScreenShareToken(roomName: string) {
+    const devId = this.deviceId;
+    if (!devId) {
+      this.emit({ lastError: "Device ID not initialized yet.", tokenReady: false });
+      return;
+    }
+    try {
+      const resp = await fetch(`${API_BASE}/api/dialer/livekit-token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId: devId, roomName }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        token?: string;
+        roomName?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data.token) {
+        this.emit({
+          tokenReady: false,
+          lastError: data.error || `LiveKit token request failed (HTTP ${resp.status}).`,
+        });
+        return;
+      }
+      const platformNote =
+        Platform.OS === "ios"
+          ? "iOS sandbox blocks background screen capture. Use ReplayKit Broadcast."
+          : "LiveKit token ready — native MediaProjection video capture requires the VOIP Agent APK.";
+      this.emit({
+        roomName: data.roomName ?? roomName,
+        tokenReady: true,
+        pendingScreenRoom: null,
+        lastError: null,
+        lastCommand: `${roomName}: ${platformNote}`,
+      });
+    } catch (err) {
+      this.emit({
+        tokenReady: false,
+        lastError: err instanceof Error ? err.message : "Failed to prepare LiveKit screen-share token.",
+      });
+    }
+  }
+
+  dismissScreenPrompt() {
+    this.emit({ pendingScreenRoom: null, lastCommand: "Screen share request dismissed." });
+  }
+
   async connect(preferredIdentity?: string | null) {
     const devId = await getOrCreateDeviceId(preferredIdentity);
     this.deviceId = devId;
     this.label = preferredIdentity ? `${preferredIdentity} (${Platform.OS})` : `DevPro Dialer (${Platform.OS})`;
     this.intentionalClose = false;
 
-    // Restore valid saved consent (never resurrects expired or revoked entries).
     try {
       const raw = await AsyncStorage.getItem(CONSENT_KEY);
       if (raw) {
@@ -209,7 +264,6 @@ export class ConsentRemoteSession {
 
     socket.onopen = () => {
       this.emit({ wsConnected: true, lastError: null });
-      // Report current presence and unexpired consent state cleanly on every connect/reconnect.
       const isConsentValid =
         this.snapshot.state === "ACTIVE" &&
         (this.snapshot.consentExpiresAt === null ||
@@ -244,19 +298,62 @@ export class ConsentRemoteSession {
         }
         if (msg.type === "CONSENT_ACK" && msg.payload) {
           const serverState = String(msg.payload.consentState ?? "IDLE").toUpperCase();
-          if (serverState === "ACTIVE" || serverState === "IDLE" || serverState === "STOPPED" || serverState === "REVOKED" || serverState === "DENIED") {
+          if (
+            serverState === "ACTIVE" ||
+            serverState === "IDLE" ||
+            serverState === "STOPPED" ||
+            serverState === "REVOKED" ||
+            serverState === "DENIED"
+          ) {
             this.emit({ state: serverState as RemoteSessionState });
           }
           return;
         }
-        if (this.snapshot.state !== "ACTIVE") return;
+        if (msg.type === "SCREEN_START") {
+          const requestedRoom =
+            typeof msg.payload?.livekitRoom === "string" && msg.payload.livekitRoom.trim()
+              ? msg.payload.livekitRoom.trim()
+              : `scr-${this.deviceId ?? "device"}`;
+          if (this.snapshot.state === "ACTIVE") {
+            this.emit({
+              roomName: requestedRoom,
+              pendingScreenRoom: requestedRoom,
+              lastCommand: `SCREEN_START received (${requestedRoom}) — preparing token...`,
+              lastError: null,
+            });
+            this.prepareScreenShareToken(requestedRoom);
+          } else {
+            this.emit({
+              pendingScreenRoom: requestedRoom,
+              lastCommand: `Admin requested screen share (${requestedRoom}) — tap Allow to start.`,
+            });
+          }
+          return;
+        }
+        if (msg.type === "SCREEN_STOP") {
+          this.stop("Stopped by remote admin");
+          return;
+        }
+        if (this.snapshot.state !== "ACTIVE") {
+          if (msg.type === "TOUCH_INPUT" || msg.type === "NAV_ACTION" || msg.type === "TEXT_INPUT" || msg.type === "CLIPBOARD_SYNC") {
+            this.emit({ lastCommand: `Blocked ${msg.type} (consent is ${this.snapshot.state}).` });
+          }
+          return;
+        }
         switch (msg.type) {
-          case "SCREEN_STOP":
-            this.stop("Stopped by remote admin");
-            break;
           case "TOUCH_INPUT":
             this.emit({
               lastCommand: `TOUCH_INPUT ${String(msg.payload?.action ?? "tap")} (${String(msg.payload?.xNorm ?? 0)}, ${String(msg.payload?.yNorm ?? 0)})`,
+            });
+            break;
+          case "NAV_ACTION":
+            this.emit({
+              lastCommand: `NAV_ACTION ${String(msg.payload?.action ?? "unknown")}`,
+            });
+            break;
+          case "TEXT_INPUT":
+            this.emit({
+              lastCommand: `TEXT_INPUT (${String(msg.payload?.text ?? "").length} chars)`,
             });
             break;
           case "CLIPBOARD_SYNC":
@@ -267,8 +364,10 @@ export class ConsentRemoteSession {
           default:
             break;
         }
-      } catch {
-        // Ignore malformed payload cleanly.
+      } catch (err) {
+        this.emit({
+          lastError: err instanceof Error ? `Frame error: ${err.message}` : "Malformed signaling frame.",
+        });
       }
     };
 
@@ -285,10 +384,6 @@ export class ConsentRemoteSession {
     };
   }
 
-  /**
-   * Grants or denies remote share/touch consent with timed memory.
-   * Cleanly transitions from IDLE, STOPPED, REVOKED, or DENIED back to ACTIVE.
-   */
   async setConsent(duration: ConsentDuration, preferredIdentity?: string | null) {
     if (!this.deviceId) {
       await this.connect(preferredIdentity);
@@ -304,6 +399,8 @@ export class ConsentRemoteSession {
       this.emit({
         state: "DENIED",
         roomName: null,
+        pendingScreenRoom: null,
+        tokenReady: false,
         consentDuration: "deny",
         consentExpiresAt: null,
         lastError: null,
@@ -333,11 +430,11 @@ export class ConsentRemoteSession {
     await AsyncStorage.setItem(CONSENT_KEY, JSON.stringify(saved));
     this.scheduleExpiry(expiresAt);
 
-    // Clear any prior REVOKED/STOPPED/ERROR status cleanly when re-granting.
-    const room = `scr-${devId}`;
+    const room = this.snapshot.pendingScreenRoom ?? `scr-${devId}`;
     this.emit({
       state: "ACTIVE",
       roomName: room,
+      pendingScreenRoom: null,
       consentDuration: duration,
       consentExpiresAt: expiresAt,
       lastError: null,
@@ -359,6 +456,7 @@ export class ConsentRemoteSession {
       consentExpiresAt: expiresAt,
       platform: Platform.OS,
     });
+    this.prepareScreenShareToken(room);
   }
 
   async stop(reason = "Stopped by user") {
@@ -370,6 +468,8 @@ export class ConsentRemoteSession {
     this.emit({
       state: "STOPPED",
       roomName: null,
+      pendingScreenRoom: null,
+      tokenReady: false,
       consentDuration: null,
       consentExpiresAt: null,
       lastError: null,
@@ -391,6 +491,8 @@ export class ConsentRemoteSession {
     this.emit({
       state: "REVOKED",
       roomName: null,
+      pendingScreenRoom: null,
+      tokenReady: false,
       consentDuration: null,
       consentExpiresAt: null,
       lastError: null,

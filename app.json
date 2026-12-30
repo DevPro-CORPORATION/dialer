@@ -2,12 +2,13 @@
   "expo": {
     "name": "DevPro Dialer",
     "slug": "devpro-dialer",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#000000",
     "plugins": [
       "expo-asset",
+      "./plugins/withMediaProjectionService",
       [
         "expo-build-properties",
         {
@@ -23,6 +24,9 @@
         "INTERNET",
         "RECORD_AUDIO",
         "CALL_PHONE",
+        "POST_NOTIFICATIONS",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_MEDIA_PROJECTION",
         "REQUEST_INSTALL_PACKAGES"
       ]
     },

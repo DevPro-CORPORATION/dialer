@@ -129,8 +129,12 @@ export async function downloadAndInstallUpdate(
   const result = await resumable.downloadAsync();
   if (!result || result.status !== 200) {
     throw new Error(
-      `APK download failed (HTTP ${result?.status ?? "unknown"}). Check network and try again.`
+      `APK download failed (HTTP ${result?.status ?? "unknown"}). Use Manual Download fallback below.`
     );
+  }
+  const info = await FileSystem.getInfoAsync(result.uri);
+  if (!info.exists || (typeof info.size === "number" && info.size < 100_000)) {
+    throw new Error("Downloaded APK is empty or truncated. Keeping current version active.");
   }
   onProgress?.(100);
 
@@ -142,4 +146,8 @@ export async function downloadAndInstallUpdate(
   });
 
   return `Installer opened for v${update.latestVersion}.`;
+}
+
+export async function openManualDownload(update: UpdateCheckResult): Promise<void> {
+  await Linking.openURL(update.downloadUrl);
 }
