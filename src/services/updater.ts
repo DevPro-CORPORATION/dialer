@@ -1,13 +1,20 @@
 /**
- * In-app update checker for DevPro Dialer (Android APK & iOS IPA).
+ * In-app update checker and native APK installer for DevPro Dialer (Android APK & iOS IPA).
  * Queries the public GitHub Releases `latest.json` manifest with zero auth.
+ * On Android, downloads the APK to app cache with live progress and launches the
+ * native package installer intent via FileProvider content URI (`REQUEST_INSTALL_PACKAGES`).
  */
 
-import { Platform } from "react-native";
+import * as FileSystem from "expo-file-system";
+import * as IntentLauncher from "expo-intent-launcher";
+import { Linking, Platform } from "react-native";
 import { APP_VERSION } from "../theme";
 
 export const LATEST_MANIFEST_URL =
   "https://github.com/DevPro-CORPORATION/dialer/releases/latest/download/latest.json";
+
+const FLAG_GRANT_READ_URI_PERMISSION = 1;
+const FLAG_ACTIVITY_NEW_TASK = 268435456;
 
 export interface PlatformAsset {
   url: string;
@@ -74,4 +81,65 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
     sha256: isIos ? manifest.ios.sha256 : manifest.android.sha256,
     notes: manifest.notes,
   };
+}
+
+/**
+ * Downloads the APK to app cache with progress reporting and invokes the
+ * native Android package installer (`application/vnd.android.package-archive`).
+ * On iOS, opens the IPA download URL directly.
+ */
+export async function downloadAndInstallUpdate(
+  update: UpdateCheckResult,
+  onProgress?: (pct: number) => void
+): Promise<string> {
+  if (Platform.OS !== "android") {
+    await Linking.openURL(update.downloadUrl);
+    return "Opened iOS IPA download link in browser.";
+  }
+
+  const baseDir = FileSystem.cacheDirectory;
+  if (!baseDir) {
+    throw new Error("Cache directory unavailable on this device.");
+  }
+  const targetUri = `${baseDir}devpro-dialer-${update.latestVersion}.apk`;
+
+  // Remove any stale partial APK before downloading fresh copy.
+  const existing = await FileSystem.getInfoAsync(targetUri);
+  if (existing.exists) {
+    await FileSystem.deleteAsync(targetUri, { idempotent: true });
+  }
+
+  const resumable = FileSystem.createDownloadResumable(
+    update.downloadUrl,
+    targetUri,
+    {},
+    (progress) => {
+      if (progress.totalBytesExpectedToWrite > 0 && onProgress) {
+        const pct = Math.min(
+          100,
+          Math.round(
+            (progress.totalBytesWritten / progress.totalBytesExpectedToWrite) * 100
+          )
+        );
+        onProgress(pct);
+      }
+    }
+  );
+
+  const result = await resumable.downloadAsync();
+  if (!result || result.status !== 200) {
+    throw new Error(
+      `APK download failed (HTTP ${result?.status ?? "unknown"}). Check network and try again.`
+    );
+  }
+  onProgress?.(100);
+
+  const contentUri = await FileSystem.getContentUriAsync(result.uri);
+  await IntentLauncher.startActivityAsync("android.intent.action.VIEW", {
+    data: contentUri,
+    flags: FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK,
+    type: "application/vnd.android.package-archive",
+  });
+
+  return `Installer opened for v${update.latestVersion}.`;
 }

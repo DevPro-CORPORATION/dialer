@@ -2,7 +2,7 @@
   "expo": {
     "name": "DevPro Dialer",
     "slug": "devpro-dialer",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#000000",
@@ -19,7 +19,12 @@
     ],
     "android": {
       "package": "com.devpro.dialer",
-      "permissions": ["INTERNET", "RECORD_AUDIO", "CALL_PHONE"]
+      "permissions": [
+        "INTERNET",
+        "RECORD_AUDIO",
+        "CALL_PHONE",
+        "REQUEST_INSTALL_PACKAGES"
+      ]
     },
     "ios": {
       "bundleIdentifier": "com.devpro.dialer",
