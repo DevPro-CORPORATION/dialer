@@ -8,7 +8,6 @@ on:
       - "app.json"
       - "src/theme.ts"
       - ".github/workflows/pages.yml"
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
