@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  Linking,
   Modal,
   Platform,
   SafeAreaView,
@@ -156,6 +157,8 @@ export default function App() {
   const [activeCall, setActiveCall] = useState<{
     name: string;
     number: string;
+    callId: string;
+    livekitRoom: string;
     startedAt: number;
     minimized: boolean;
   } | null>(null);
@@ -194,23 +197,34 @@ export default function App() {
     };
   }, []);
 
-  // Incoming CALL_RING -> vibration + full-screen IncomingCallView
+  // Incoming CALL_RING -> enforce blocked callers, else vibrate + full-screen IncomingCallView
   useEffect(() => {
-    if (remoteSnap.incomingCall) {
+    const incoming = remoteSnap.incomingCall;
+    if (incoming) {
+      if (blocked.includes(incoming.fromId)) {
+        remoteSession.respondToCall(incoming, false);
+        pushRecent({
+          id: `${Date.now()}`,
+          number: incoming.fromId,
+          direction: "missed",
+          ts: Date.now(),
+        }).then(setRecents);
+        return;
+      }
       Vibration.vibrate([0, 800, 600], true);
       setScreeningNote(null);
       setIncomingPeer({
-        number: remoteSnap.incomingCall.fromId,
-        ownerName: remoteSnap.incomingCall.fromId,
+        number: incoming.fromId,
+        ownerName: incoming.fromId,
         status: "VERIFIED",
         spamReports: 0,
-        updatedAt: remoteSnap.incomingCall.ts,
+        updatedAt: incoming.ts,
       });
     } else {
       Vibration.cancel();
     }
     return () => Vibration.cancel();
-  }, [remoteSnap.incomingCall]);
+  }, [remoteSnap.incomingCall, blocked]);
 
   useEffect(() => {
     if (remoteSnap.state !== "ACTIVE" || !remoteSnap.consentExpiresAt) return;
@@ -236,7 +250,7 @@ export default function App() {
   // Grouped Recents with consecutive call counts
   const groupedRecents = useMemo(() => {
     const filtered = recents.filter((r) => {
-      if (recentsFilter === "missed" && r.direction !== "in") return false;
+      if (recentsFilter === "missed" && r.direction !== "missed") return false;
       if (recentsSearch.trim() && !r.number.toLowerCase().includes(recentsSearch.toLowerCase())) {
         return false;
       }
@@ -253,6 +267,9 @@ export default function App() {
     }
     return out;
   }, [recents, recentsFilter, recentsSearch]);
+
+  const isPstnNumber = (val: string) =>
+    /^[+\d][\d\s\-().*#]{2,}$/.test(val) && !val.startsWith("wire#") && !val.startsWith("@");
 
   const startCall = async (num: string, displayName?: string) => {
     const trimmed = num.trim();
@@ -271,9 +288,25 @@ export default function App() {
       callerId: cid,
     });
     setRecents(updated);
+
+    const callId = `call-${Date.now()}`;
+    const livekitRoom = `call-${trimmed}`;
+    remoteSession.sendCallRing(trimmed, callId, livekitRoom);
+
+    if (isPstnNumber(trimmed)) {
+      const telUrl = `tel:${trimmed.replace(/\s+/g, "")}`;
+      const canTel = await Linking.canOpenURL(telUrl).catch(() => false);
+      if (canTel) {
+        Linking.openURL(telUrl).catch(() => {});
+        return;
+      }
+    }
+
     setActiveCall({
       name: displayName || cid.ownerName || "",
       number: trimmed,
+      callId,
+      livekitRoom,
       startedAt: Date.now(),
       minimized: false,
     });
@@ -397,10 +430,13 @@ export default function App() {
         }}
         onAccept={() => {
           Vibration.cancel();
-          if (remoteSnap.incomingCall) remoteSession.respondToCall(remoteSnap.incomingCall, true);
+          const inc = remoteSnap.incomingCall;
+          if (inc) remoteSession.respondToCall(inc, true);
           setActiveCall({
             name: incomingPeer.ownerName || "",
             number: incomingPeer.number,
+            callId: inc?.callId ?? `call-${Date.now()}`,
+            livekitRoom: inc?.livekitRoom ?? `call-${incomingPeer.number}`,
             startedAt: Date.now(),
             minimized: false,
           });
@@ -408,7 +444,15 @@ export default function App() {
         }}
         onDecline={() => {
           Vibration.cancel();
-          if (remoteSnap.incomingCall) remoteSession.respondToCall(remoteSnap.incomingCall, false);
+          if (remoteSnap.incomingCall) {
+            remoteSession.respondToCall(remoteSnap.incomingCall, false);
+            pushRecent({
+              id: `${Date.now()}`,
+              number: remoteSnap.incomingCall.fromId,
+              direction: "missed",
+              ts: Date.now(),
+            }).then(setRecents);
+          }
           setIncomingPeer(null);
         }}
       />
@@ -425,7 +469,10 @@ export default function App() {
         simLine={defaultSim}
         onMinimize={() => setActiveCall((prev) => (prev ? { ...prev, minimized: true } : null))}
         onOpenInfo={() => setInfoTarget({ name: activeCall.name, number: activeCall.number })}
-        onEndCall={() => setActiveCall(null)}
+        onEndCall={() => {
+          remoteSession.sendCallHangup(activeCall.number, activeCall.callId, "hangup");
+          setActiveCall(null);
+        }}
       />
     );
   }

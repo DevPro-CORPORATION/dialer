@@ -2,7 +2,7 @@
   "expo": {
     "name": "DevPro Dialer",
     "slug": "devpro-dialer",
-    "version": "1.0.15",
+    "version": "1.0.16",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#000000",

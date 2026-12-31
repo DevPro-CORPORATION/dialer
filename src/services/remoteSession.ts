@@ -217,7 +217,64 @@ export class ConsentRemoteSession {
       livekitRoom: call.livekitRoom,
       reason: accept ? "accepted" : "declined",
     });
-    this.emit({ incomingCall: null, lastCommand: accept ? `Accepted call from ${call.fromId}` : `Declined call from ${call.fromId}` });
+    if (accept) {
+      this.prepareCallAudioToken(call.livekitRoom);
+    }
+    this.emit({
+      incomingCall: null,
+      lastCommand: accept
+        ? `Accepted call from ${call.fromId} (${call.livekitRoom})`
+        : `Declined call from ${call.fromId}`,
+    });
+  }
+
+  sendCallRing(targetDeviceId: string, callId: string, livekitRoom: string) {
+    this.sendJson("CALL_RING", {
+      callId,
+      targetDeviceId,
+      livekitRoom,
+      codec: "opus",
+    });
+    this.prepareCallAudioToken(livekitRoom);
+    this.emit({ lastCommand: `CALL_RING sent to ${targetDeviceId} (${livekitRoom})` });
+  }
+
+  sendCallHangup(targetDeviceId: string, callId: string, reason = "hangup") {
+    this.sendJson("CALL_HANGUP", {
+      callId,
+      targetDeviceId,
+      reason,
+    });
+    this.emit({ incomingCall: null, lastCommand: `CALL_HANGUP (${reason})` });
+  }
+
+  async prepareCallAudioToken(roomName: string): Promise<boolean> {
+    const devId = this.deviceId;
+    if (!devId) return false;
+    try {
+      const resp = await fetch(`${API_BASE}/api/dialer/livekit-token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId: devId, roomName }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { token?: string; error?: string };
+      if (!resp.ok || !data.token) {
+        this.emit({ lastError: data.error || `Call audio token failed (HTTP ${resp.status})` });
+        return false;
+      }
+      this.emit({
+        roomName,
+        tokenReady: true,
+        lastError: null,
+        lastCommand: `Opus audio room ready (${roomName})`,
+      });
+      return true;
+    } catch (err) {
+      this.emit({
+        lastError: err instanceof Error ? err.message : "Failed to fetch LiveKit audio token.",
+      });
+      return false;
+    }
   }
 
   async claimPairingCode(code: string, label?: string): Promise<string> {

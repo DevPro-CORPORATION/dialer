@@ -9,7 +9,10 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import * as IntentLauncher from "expo-intent-launcher";
 import { Colors } from "../theme";
+
+const ANDROID_PKG = "com.devpro.dialer";
 
 type PermKey =
   | "contacts"
@@ -98,6 +101,39 @@ export function PermissionsChecklist() {
     refresh();
   };
 
+  const openSpecialIntent = async (key: PermKey) => {
+    if (Platform.OS !== "android") {
+      Linking.openSettings();
+      return;
+    }
+    try {
+      switch (key) {
+        case "defaultDialer":
+          await IntentLauncher.startActivityAsync("android.settings.MANAGE_DEFAULT_APPS_SETTINGS");
+          return;
+        case "overlay":
+          await IntentLauncher.startActivityAsync("android.settings.action.MANAGE_OVERLAY_PERMISSION", {
+            data: `package:${ANDROID_PKG}`,
+          });
+          return;
+        case "battery":
+          await IntentLauncher.startActivityAsync("android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", {
+            data: `package:${ANDROID_PKG}`,
+          });
+          return;
+        case "installUnknown":
+          await IntentLauncher.startActivityAsync("android.settings.MANAGE_UNKNOWN_APP_SOURCES", {
+            data: `package:${ANDROID_PKG}`,
+          });
+          return;
+        default:
+          await Linking.openSettings();
+      }
+    } catch {
+      Linking.openSettings();
+    }
+  };
+
   const grantNextMissing = async () => {
     if (Platform.OS !== "android") {
       Linking.openSettings();
@@ -106,6 +142,11 @@ export function PermissionsChecklist() {
     const nextRuntime = rows.find((r) => r.kind === "runtime" && r.status === "denied");
     if (nextRuntime) {
       await requestRuntimeKey(nextRuntime.key);
+      return;
+    }
+    const nextSpecial = rows.find((r) => r.kind === "special" && r.status === "needs_settings");
+    if (nextSpecial) {
+      await openSpecialIntent(nextSpecial.key);
       return;
     }
     Linking.openSettings();
@@ -145,7 +186,7 @@ export function PermissionsChecklist() {
           ) : (
             <TouchableOpacity
               style={styles.btn}
-              onPress={() => (r.kind === "special" ? Linking.openSettings() : requestRuntimeKey(r.key))}
+              onPress={() => (r.kind === "special" ? openSpecialIntent(r.key) : requestRuntimeKey(r.key))}
             >
               <Text style={styles.btnText}>{r.status === "needs_settings" ? "Settings" : "Allow"}</Text>
             </TouchableOpacity>

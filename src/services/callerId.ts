@@ -20,7 +20,7 @@ const IDENTITY_KEY = "dialer:identity";
 export interface RecentEntry {
   id: string;
   number: string;
-  direction: "in" | "out";
+  direction: "in" | "out" | "missed";
   ts: number;
   callerId?: CallerIdResult;
 }
