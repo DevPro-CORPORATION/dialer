@@ -3,80 +3,499 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DevPro Dialer — Releases &amp; Status</title>
+    <title>DevPro Dialer — Unified eSIM-Style VoIP &amp; SIM Dialer</title>
     <style>
-      :root { color-scheme: dark; }
-      body {
-        margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-        background: #000000; color: #FFFFFF; display: flex; min-height: 100vh;
-        align-items: center; justify-content: center; padding: 24px;
+      :root {
+        --bg: #0a0a0c;
+        --surface: #121216;
+        --surface-2: #18181e;
+        --border: #26262f;
+        --gold: #d4af37;
+        --gold-dim: rgba(212, 175, 55, 0.14);
+        --gold-border: rgba(212, 175, 55, 0.45);
+        --text: #f4f4f6;
+        --muted: #8f909c;
+        --green: #34c759;
+        --red: #ff453a;
       }
-      .card {
-        max-width: 520px; width: 100%; background: #1C1C1E; border: 1px solid #38383A;
-        border-radius: 20px; padding: 28px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0; padding: 0;
+        background: var(--bg); color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
       }
-      .eyebrow { color: #007AFF; font-size: 11px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; }
-      h1 { margin: 8px 0 4px; font-size: 28px; }
-      .sub { color: #8E8E93; font-size: 13px; margin-bottom: 20px; }
-      .row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #38383A; font-size: 13px; gap: 12px; }
-      .row:last-of-type { border-bottom: 0; }
-      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #FFFFFF; word-break: break-all; text-align: right; }
-      .label { color: #8E8E93; flex-shrink: 0; }
-      .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #2C2C2E; border: 1px solid #38383A; }
-      .dot { width: 7px; height: 7px; border-radius: 50%; background: #8E8E93; }
-      .ok .dot { background: #34C759; }
-      .btn {
-        display: block; text-align: center; text-decoration: none; margin-top: 20px;
-        background: #34C759; color: #FFFFFF; padding: 12px 16px; border-radius: 12px;
-        font-weight: 700; font-size: 14px;
+      a { color: var(--gold); text-decoration: none; }
+      code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+      /* Top Nav */
+      nav {
+        position: sticky; top: 0; z-index: 20;
+        background: rgba(10, 10, 12, 0.88);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--border);
       }
-      .links { margin-top: 12px; display: flex; justify-content: space-between; font-size: 12px; }
-      .links a { color: #007AFF; text-decoration: none; }
-      .note { margin-top: 16px; color: #8E8E93; font-size: 11px; line-height: 1.5; }
+      .nav-in {
+        height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.04em; font-size: 14px; }
+      .nav-links { display: flex; align-items: center; gap: 20px; font-size: 13px; color: var(--muted); }
+      .nav-links a { color: var(--muted); }
+      .nav-links a:hover { color: var(--gold); }
+      .status-pill {
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600;
+        background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+      }
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+      .status-pill.ok { color: var(--green); border-color: rgba(52, 199, 89, 0.4); }
+      .status-pill.ok .dot { background: var(--green); }
+
+      /* Hero */
+      .hero {
+        padding: 72px 0 56px;
+        display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 40px; align-items: center;
+        border-bottom: 1px solid var(--border);
+      }
+      @media (max-width: 820px) {
+        .hero { grid-template-columns: 1fr; padding: 48px 0 40px; }
+        .nav-links { display: none; }
+      }
+      .eyebrow {
+        display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.16em;
+        text-transform: uppercase; color: var(--gold);
+        padding: 5px 10px; border: 1px solid var(--gold-border); background: var(--gold-dim);
+        border-radius: 4px;
+      }
+      h1 {
+        margin: 18px 0 14px; font-size: clamp(34px, 5vw, 52px); line-height: 1.06;
+        letter-spacing: -0.025em; font-weight: 700;
+      }
+      .hero p {
+        margin: 0; font-size: 16px; line-height: 1.6; color: var(--muted); max-width: 560px;
+      }
+      .hero-cta { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+      .btn-gold {
+        display: inline-flex; align-items: center; gap: 8px; cursor: pointer; border: 0;
+        background: var(--gold); color: #0a0a0c; font-weight: 700; font-size: 14px;
+        padding: 13px 22px; border-radius: 8px; letter-spacing: 0.01em;
+      }
+      .btn-gold:hover { filter: brightness(1.08); }
+      .btn-gold:disabled { opacity: 0.55; cursor: not-allowed; }
+      .btn-outline {
+        display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+        background: transparent; color: var(--text); font-weight: 600; font-size: 14px;
+        padding: 12px 20px; border-radius: 8px; border: 1px solid var(--border);
+      }
+      .btn-outline:hover { border-color: var(--gold-border); color: var(--gold); }
+
+      .spec-card {
+        background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 24px;
+      }
+      .spec-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--gold); font-weight: 700; margin-bottom: 14px; }
+      .spec-row {
+        display: flex; justify-content: space-between; align-items: center; gap: 12px;
+        padding: 11px 0; border-bottom: 1px solid var(--border); font-size: 13px;
+      }
+      .spec-row:last-child { border-bottom: 0; }
+      .spec-k { color: var(--muted); }
+      .spec-v { color: var(--text); text-align: right; word-break: break-all; }
+
+      /* Section shared */
+      section { padding: 56px 0; border-bottom: 1px solid var(--border); }
+      section:last-of-type { border-bottom: 0; }
+      .sec-head { margin-bottom: 28px; }
+      .sec-head h2 { margin: 8px 0 6px; font-size: 28px; letter-spacing: -0.02em; }
+      .sec-head p { margin: 0; color: var(--muted); font-size: 14px; max-width: 620px; }
+
+      /* Architecture grid */
+      .arch-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+      @media (max-width: 900px) { .arch-grid { grid-template-columns: repeat(2, 1fr); } }
+      @media (max-width: 520px) { .arch-grid { grid-template-columns: 1fr; } }
+      .feat {
+        background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px;
+      }
+      .feat-num { color: var(--gold); font-size: 11px; font-weight: 700; letter-spacing: 0.14em; margin-bottom: 10px; }
+      .feat h3 { margin: 0 0 6px; font-size: 15px; }
+      .feat p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+
+      /* Plans */
+      .plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+      @media (max-width: 820px) { .plans { grid-template-columns: 1fr; } }
+      .plan {
+        background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+        padding: 24px; display: flex; flex-direction: column; cursor: pointer;
+        transition: border-color 0.15s ease, background 0.15s ease;
+      }
+      .plan:hover { border-color: var(--gold-border); }
+      .plan.selected {
+        border-color: var(--gold); background: linear-gradient(180deg, rgba(212, 175, 55, 0.08), var(--surface));
+      }
+      .plan-top { display: flex; justify-content: space-between; align-items: center; }
+      .plan-tier { font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold); }
+      .plan-badge {
+        font-size: 10px; padding: 2px 8px; border-radius: 999px; font-weight: 700;
+        border: 1px solid var(--border); color: var(--muted);
+      }
+      .plan.selected .plan-badge { border-color: var(--gold); color: var(--gold); background: var(--gold-dim); }
+      .plan h3 { margin: 12px 0 8px; font-size: 20px; }
+      .plan ul { margin: 0 0 20px; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 1.7; flex: 1; }
+      .plan-cta {
+        width: 100%; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 600;
+        border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer;
+      }
+      .plan.selected .plan-cta { background: var(--gold); border-color: var(--gold); color: #0a0a0c; font-weight: 700; }
+
+      /* Registration */
+      .reg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+      @media (max-width: 820px) { .reg-grid { grid-template-columns: 1fr; } }
+      .panel {
+        background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 24px;
+      }
+      label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+      input, select {
+        width: 100%; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--border);
+        background: #0d0d11; color: var(--text); font-size: 14px; outline: none; margin-bottom: 16px;
+      }
+      input:focus, select:focus { border-color: var(--gold); }
+      .err-banner {
+        display: none; margin-bottom: 16px; padding: 12px 14px; border-radius: 8px;
+        background: rgba(255, 69, 58, 0.12); border: 1px solid rgba(255, 69, 58, 0.5);
+        color: #ff8e88; font-size: 13px; line-height: 1.45;
+      }
+      .err-banner.show { display: block; }
+      .wire-result { display: none; }
+      .wire-result.show { display: block; }
+      .wire-box {
+        margin: 12px 0; padding: 16px; border-radius: 10px;
+        border: 1px solid var(--gold); background: var(--gold-dim);
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      }
+      .wire-id { font-size: 22px; font-weight: 700; color: var(--gold); letter-spacing: 0.04em; }
+      .copy-btn {
+        background: var(--gold); color: #0a0a0c; border: 0; border-radius: 6px;
+        padding: 8px 12px; font-size: 12px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+      }
+      .pairing-pre {
+        background: #0d0d11; border: 1px solid var(--border); border-radius: 8px;
+        padding: 12px; font-size: 11px; color: var(--text); overflow-x: auto; white-space: pre;
+      }
+      footer { padding: 36px 0 48px; color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
     </style>
   </head>
   <body>
-    <main class="card">
-      <div class="eyebrow">DevPro-CORPORATION · Static Release Hub</div>
-      <h1>DevPro Dialer</h1>
-      <p class="sub">Unified Android APK (<code>com.devpro.dialer</code>) with E2EE dual-envelope relay and transparent consent-based remote support.</p>
-
-      <div class="row"><span class="label">Release Tag</span><span class="mono" id="tag">Loading…</span></div>
-      <div class="row"><span class="label">Build Number</span><span class="mono" id="build">—</span></div>
-      <div class="row"><span class="label">Live Signaling Hub</span><span class="pill" id="hubPill"><span class="dot"></span><span id="hubText">Checking…</span></span></div>
-      <div class="row"><span class="label">Worker Endpoint</span><span class="mono" id="worker">voip-cluster-hub.som-ceo-0704.workers.dev</span></div>
-
-      <a class="btn" id="apkLink" href="https://github.com/DevPro-CORPORATION/dialer/releases/latest">Download Signed APK</a>
-      <div class="links">
-        <a href="./release.json">release.json</a>
-        <a href="https://github.com/DevPro-CORPORATION/dialer/releases/latest">All Releases</a>
+    <nav>
+      <div class="wrap nav-in">
+        <div class="brand">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="20" height="20" rx="5" stroke="#d4af37" stroke-width="1.6"/>
+            <path d="M8.5 7.5L10.8 10L9.4 11.4C10.2 13 11 13.8 12.6 14.6L14 13.2L16.5 15.5L15 17C14.2 17.8 12.4 17.5 10.2 15.3C8 13.1 7.7 11.3 8.5 10.5V7.5Z" fill="#d4af37"/>
+          </svg>
+          <span>DEVPRO <span style="color: var(--gold)">DIALER</span></span>
+        </div>
+        <div class="nav-links">
+          <a href="#features">Architecture</a>
+          <a href="#plans">Plans</a>
+          <a href="#register">Claim Wire ID</a>
+          <a href="./release.json">Manifest</a>
+        </div>
+        <span class="status-pill" id="hubPill"><span class="dot"></span><span id="hubText">Checking Hub…</span></span>
       </div>
-      <p class="note">
-        This GitHub Pages site hosts static release metadata only. All live signaling, WebSocket relay, LiveKit tokens, and temporary ciphertext queues run on Cloudflare Workers (<code>voip-cluster-hub</code>) with zero plaintext stored.
-      </p>
-    </main>
+    </nav>
+
+    <div class="wrap">
+      <header class="hero">
+        <div>
+          <span class="eyebrow">com.devpro.dialer · Unified Android APK</span>
+          <h1>eSIM-style VoIP meets native SIM calling.</h1>
+          <p>
+            Direct P2P calls, encrypted dual-envelope relay fallback, zero permanent server-side chat storage, and local-only voicemail — consolidated inside one signed Android dialer.
+          </p>
+          <div class="hero-cta">
+            <a class="btn-gold" id="apkLink" href="https://github.com/DevPro-CORPORATION/dialer/releases/latest">
+              Download APK
+            </a>
+            <a class="btn-outline" href="#register">Claim Personal Wire ID</a>
+          </div>
+        </div>
+
+        <aside class="spec-card" aria-label="Release Specifications">
+          <div class="spec-title">Live Release Metadata</div>
+          <div class="spec-row"><span class="spec-k">Package</span><span class="spec-v mono">com.devpro.dialer</span></div>
+          <div class="spec-row"><span class="spec-k">Release Tag</span><span class="spec-v mono" id="relTag">Loading…</span></div>
+          <div class="spec-row"><span class="spec-k">Build Number</span><span class="spec-v mono" id="relBuild">—</span></div>
+          <div class="spec-row"><span class="spec-k">Signaling Hub</span><span class="spec-v mono" id="relWorker">voip-cluster-hub</span></div>
+          <div class="spec-row"><span class="spec-k">Chat Storage</span><span class="spec-v">Local-only (zero server plaintext)</span></div>
+        </aside>
+      </header>
+
+      <section id="features">
+        <div class="sec-head">
+          <span class="eyebrow">Zero-Trust Design</span>
+          <h2>Built for direct control, not cloud hoarding.</h2>
+          <p>Static release distribution lives on GitHub Pages. Live signaling, ephemeral ciphertext queues, and registration run on Cloudflare Workers.</p>
+        </div>
+        <div class="arch-grid">
+          <div class="feat">
+            <div class="feat-num">01</div>
+            <h3>Direct P2P + SIM Fallback</h3>
+            <p>Route VoIP Opus calls over LiveKit or hand off straight to carrier SIM without leaving the keypad.</p>
+          </div>
+          <div class="feat">
+            <div class="feat-num">02</div>
+            <h3>Dual-Envelope E2EE Relay</h3>
+            <p>Random 32-byte AES-256-GCM CEK wrapped twice via X25519. Queued ciphertext deletes on recipient <code>MSG_ACK</code>.</p>
+          </div>
+          <div class="feat">
+            <div class="feat-num">03</div>
+            <h3>Zero Permanent Storage</h3>
+            <p>Chat history and voicemail stay strictly on your device. No plaintext content touches D1 or Worker memory.</p>
+          </div>
+          <div class="feat">
+            <div class="feat-num">04</div>
+            <h3>Consent-Gated Remote Support</h3>
+            <p>Optional transparent screen share &amp; Accessibility assistance with visible foreground notification kill-switch.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="plans">
+        <div class="sec-head">
+          <span class="eyebrow">Tiers</span>
+          <h2>Select your Wire ID plan.</h2>
+          <p>Choose a tier to populate the registration form below. No mock checkout or credit card prompts during testing phase.</p>
+        </div>
+        <div class="plans">
+          <article class="plan selected" data-plan="free" role="button" tabindex="0">
+            <div class="plan-top"><span class="plan-tier">Free / Community</span><span class="plan-badge">Selected</span></div>
+            <h3>Direct Peer Tier</h3>
+            <ul>
+              <li>P2P VoIP calling over LiveKit</li>
+              <li>Personal collision-free Wire ID</li>
+              <li>Local-only chat history &amp; voicemail</li>
+              <li>Native carrier SIM fallback</li>
+            </ul>
+            <button type="button" class="plan-cta">Select Free / Community</button>
+          </article>
+
+          <article class="plan" data-plan="pro" role="button" tabindex="0">
+            <div class="plan-top"><span class="plan-tier">Pro / Relay</span><span class="plan-badge">Select</span></div>
+            <h3>Encrypted Relay Tier</h3>
+            <ul>
+              <li>Priority encrypted relay fallback</li>
+              <li>Multi-device Wire ID routing</li>
+              <li>Extended local voicemail storage</li>
+              <li>Build-number OTA update checks</li>
+            </ul>
+            <button type="button" class="plan-cta">Select Pro / Relay</button>
+          </article>
+
+          <article class="plan" data-plan="enterprise" role="button" tabindex="0">
+            <div class="plan-top"><span class="plan-tier">Enterprise / Testing</span><span class="plan-badge">Select</span></div>
+            <h3>Dedicated Cluster Tier</h3>
+            <ul>
+              <li>Dedicated cluster signaling routing</li>
+              <li>Testing-phase VOIP-Admin console access</li>
+              <li>Real-time dual-envelope verification</li>
+              <li>Audit-ready zero-plaintext compliance</li>
+            </ul>
+            <button type="button" class="plan-cta">Select Enterprise / Testing</button>
+          </article>
+        </div>
+      </section>
+
+      <section id="register">
+        <div class="sec-head">
+          <span class="eyebrow">Personal Wire ID</span>
+          <h2>Register your handle on <code>voip-cluster-hub</code>.</h2>
+          <p>Submits directly to <code>POST /api/register</code> on Cloudflare Workers and returns your minted Wire ID for pairing inside <code>com.devpro.dialer</code>.</p>
+        </div>
+
+        <div class="reg-grid">
+          <form class="panel" id="regForm" novalidate>
+            <div class="err-banner" id="errBanner" role="alert"></div>
+
+            <label for="handleInput">Display Name / Handle</label>
+            <input id="handleInput" name="handle" type="text" placeholder="e.g. alex_01" autocomplete="off" required minlength="2" maxlength="32" />
+
+            <label for="planSelect">Selected Plan</label>
+            <select id="planSelect" name="plan">
+              <option value="free">Free / Community</option>
+              <option value="pro">Pro / Relay</option>
+              <option value="enterprise">Enterprise / Testing</option>
+            </select>
+
+            <label for="platformSelect">Device Platform</label>
+            <select id="platformSelect" name="platform">
+              <option value="android">Android (com.devpro.dialer)</option>
+            </select>
+
+            <button class="btn-gold" type="submit" id="submitBtn" style="width:100%;justify-content:center;">
+              Claim Personal Wire ID
+            </button>
+          </form>
+
+          <div class="panel">
+            <div class="spec-title">Minted Identity &amp; Pairing Summary</div>
+            <p id="emptyState" style="color:var(--muted);font-size:13px;line-height:1.55;margin:0;">
+              Submit the form to mint a unique, collision-free Wire ID from D1. Zero plaintext secrets or passwords are sent or stored.
+            </p>
+            <div class="wire-result" id="wireResult">
+              <p style="margin:0;color:var(--green);font-size:12px;font-weight:700;">Registration persisted on voip-cluster-hub</p>
+              <div class="wire-box">
+                <span class="wire-id mono" id="mintedWireId">wire#------</span>
+                <button type="button" class="copy-btn" id="copyBtn">Copy Wire ID</button>
+              </div>
+              <p style="margin:0 0 8px;color:var(--muted);font-size:12px;">
+                Enter this pairing summary inside <strong>DevPro Dialer → VoIP Settings</strong>:
+              </p>
+              <pre class="pairing-pre mono" id="pairingSummary"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer>
+        <span>DevPro-CORPORATION · Static release frontend on GitHub Pages</span>
+        <span>Live signaling &amp; registration: <a href="https://voip-cluster-hub.som-ceo-0704.workers.dev/health" target="_blank" rel="noreferrer">voip-cluster-hub</a></span>
+      </footer>
+    </div>
 
     <script>
-      (async () => {
-        try {
-          const r = await fetch("./release.json", { cache: "no-store" });
-          if (r.ok) {
-            const m = await r.json();
-            document.getElementById("tag").textContent = m.releaseTag || m.version;
-            document.getElementById("build").textContent = String(m.buildNumber ?? "—");
-            document.getElementById("apkLink").href = m.apkUrl;
-            document.getElementById("worker").textContent = m.workerHttpUrl.replace(/^https?:\/\//, "");
-            const hr = await fetch(m.workerHttpUrl + "/health");
-            if (hr.ok) {
-              document.getElementById("hubPill").classList.add("ok");
-              document.getElementById("hubText").textContent = "Online";
-            } else {
-              document.getElementById("hubText").textContent = "HTTP " + hr.status;
+      (() => {
+        let workerBase = "https://voip-cluster-hub.som-ceo-0704.workers.dev";
+        let workerWs = "wss://voip-cluster-hub.som-ceo-0704.workers.dev/ws";
+
+        const planSelect = document.getElementById("planSelect");
+        const planCards = Array.from(document.querySelectorAll(".plan"));
+        const setSelectedPlan = (plan) => {
+          planSelect.value = plan;
+          planCards.forEach((card) => {
+            const active = card.dataset.plan === plan;
+            card.classList.toggle("selected", active);
+            const badge = card.querySelector(".plan-badge");
+            if (badge) badge.textContent = active ? "Selected" : "Select";
+          });
+        };
+        planCards.forEach((card) => {
+          card.addEventListener("click", () => {
+            setSelectedPlan(card.dataset.plan);
+            document.getElementById("register").scrollIntoView({ behavior: "smooth", block: "start" });
+          });
+        });
+        planSelect.addEventListener("change", () => setSelectedPlan(planSelect.value));
+
+        // Load real release metadata from ./release.json (relative path works on /dialer/ or custom domain).
+        (async () => {
+          try {
+            const r = await fetch("./release.json", { cache: "no-store" });
+            if (r.ok) {
+              const m = await r.json();
+              if (m.workerHttpUrl) workerBase = m.workerHttpUrl.replace(/\/$/, "");
+              if (m.workerWsUrl) workerWs = m.workerWsUrl;
+              const tag = m.releaseTag || m.version || "latest";
+              document.getElementById("relTag").textContent = tag;
+              document.getElementById("relBuild").textContent = String(m.buildNumber ?? "—");
+              document.getElementById("relWorker").textContent = workerBase.replace(/^https?:\/\//, "");
+              const apkLink = document.getElementById("apkLink");
+              if (m.apkUrl) {
+                apkLink.href = m.apkUrl;
+                apkLink.textContent = "Download APK · v" + (m.version || tag);
+              }
             }
+          } catch {
+            document.getElementById("relTag").textContent = "Manifest unavailable";
           }
-        } catch {
-          document.getElementById("hubText").textContent = "Unavailable";
-        }
+          try {
+            const hr = await fetch(workerBase + "/health");
+            const pill = document.getElementById("hubPill");
+            const text = document.getElementById("hubText");
+            if (hr.ok) {
+              pill.classList.add("ok");
+              text.textContent = "Hub Online";
+            } else {
+              text.textContent = "Hub HTTP " + hr.status;
+            }
+          } catch {
+            document.getElementById("hubText").textContent = "Hub Unreachable";
+          }
+        })();
+
+        const form = document.getElementById("regForm");
+        const errBanner = document.getElementById("errBanner");
+        const submitBtn = document.getElementById("submitBtn");
+        const emptyState = document.getElementById("emptyState");
+        const wireResult = document.getElementById("wireResult");
+        const mintedWireId = document.getElementById("mintedWireId");
+        const pairingSummary = document.getElementById("pairingSummary");
+        const copyBtn = document.getElementById("copyBtn");
+
+        const showError = (msg) => {
+          errBanner.textContent = msg;
+          errBanner.classList.add("show");
+        };
+        const clearError = () => {
+          errBanner.textContent = "";
+          errBanner.classList.remove("show");
+        };
+
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          clearError();
+          const handle = document.getElementById("handleInput").value.trim().replace(/^@/, "");
+          const plan = planSelect.value;
+          const platform = document.getElementById("platformSelect").value;
+          if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,31}$/.test(handle)) {
+            showError("Enter a valid handle (2–32 chars: letters, numbers, dot, underscore, or hyphen).");
+            return;
+          }
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Claiming Wire ID…";
+          try {
+            const resp = await fetch(workerBase + "/api/register", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ handle, plan, platform }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.wireId) {
+              showError(data.error || ("Registration failed (HTTP " + resp.status + ")."));
+              return;
+            }
+            emptyState.style.display = "none";
+            wireResult.classList.add("show");
+            mintedWireId.textContent = data.wireId;
+            pairingSummary.textContent = JSON.stringify(
+              {
+                wireId: data.wireId,
+                handle: data.handle,
+                plan: data.plan,
+                platform: data.platform,
+                signalingWs: workerWs,
+                createdAt: new Date(data.createdAt).toISOString(),
+              },
+              null,
+              2
+            );
+          } catch (err) {
+            showError("Network error contacting voip-cluster-hub: " + (err instanceof Error ? err.message : String(err)));
+          } finally {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Claim Personal Wire ID";
+          }
+        });
+
+        copyBtn.addEventListener("click", async () => {
+          const val = mintedWireId.textContent.trim();
+          try {
+            await navigator.clipboard.writeText(val);
+            copyBtn.textContent = "Copied!";
+            setTimeout(() => { copyBtn.textContent = "Copy Wire ID"; }, 1800);
+          } catch {
+            copyBtn.textContent = "Copy failed";
+          }
+        });
       })();
     </script>
   </body>
