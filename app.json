@@ -2,7 +2,7 @@
   "expo": {
     "name": "DevPro Dialer",
     "slug": "devpro-dialer",
-    "version": "1.0.16",
+    "version": "1.0.17",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#000000",
@@ -14,6 +14,7 @@
     "plugins": [
       "expo-asset",
       "./plugins/withMediaProjectionService",
+      "./plugins/withUnifiedVoipAgent",
       [
         "expo-build-properties",
         {

@@ -52,6 +52,7 @@ import {
   remoteSession,
   type RemoteSessionSnapshot,
 } from "./src/services/remoteSession";
+import { nativeAgent } from "./src/services/nativeAgent";
 import {
   checkForAppUpdate,
   downloadAndInstallUpdate,
@@ -185,6 +186,10 @@ export default function App() {
       const devId = await getOrCreateDeviceId(savedId);
       if (!active) return;
       setDeviceId(devId);
+      if (nativeAgent.available) {
+        nativeAgent.startAgent(devId).catch(() => {});
+        nativeAgent.sendCapabilitiesReport().catch(() => {});
+      }
       await remoteSession.connect(savedId);
       checkForAppUpdate().then((res) => active && setUpdateInfo(res)).catch(() => {});
     })();

@@ -109,6 +109,7 @@ export function VoipSettingsModal({
           <View style={styles.card}>
             <Text style={styles.eyebrow}>NODE &amp; RELAY</Text>
             <Text style={styles.rowText}>App Version: v{APP_VERSION}</Text>
+            <Text style={styles.rowText}>Package: com.devpro.dialer (Unified APK)</Text>
             <Text style={styles.rowText}>Wire / Node ID: {identity ?? (deviceId || "—")}</Text>
             <Text style={styles.rowText}>Screen Room: scr-{identity ?? (deviceId || "—")}</Text>
             <Text style={styles.rowText}>Server: {healthText}</Text>

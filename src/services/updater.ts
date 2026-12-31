@@ -9,6 +9,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system";
 import * as IntentLauncher from "expo-intent-launcher";
 import { Linking, Platform } from "react-native";
+import { nativeAgent } from "./nativeAgent";
 import { API_BASE, APP_VERSION } from "../theme";
 
 export const LATEST_MANIFEST_URL =
@@ -181,6 +182,16 @@ export async function downloadAndInstallUpdate(
     JSON.stringify({ version: update.latestVersion, sha256: update.sha256, ts: Date.now() })
   );
   onProgress?.(100);
+
+  // Prefer Android PackageInstaller session API so updates avoid re-triggering Restricted Settings.
+  if (nativeAgent.available) {
+    try {
+      await nativeAgent.installApkSession(result.uri);
+      return `PackageInstaller session started for v${update.latestVersion}.`;
+    } catch {
+      // Fallback cleanly to VIEW intent below if session fails.
+    }
+  }
 
   const contentUri = await FileSystem.getContentUriAsync(result.uri);
   await IntentLauncher.startActivityAsync("android.intent.action.VIEW", {

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="voip_a11y_description">Allows you to voluntarily share touch and navigation control during an active remote assistance session you explicitly start in DevPro Dialer. No screen content is read or stored.</string>
+</resources>

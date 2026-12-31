@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import * as IntentLauncher from "expo-intent-launcher";
+import { nativeAgent } from "../services/nativeAgent";
 import { Colors } from "../theme";
 
 const ANDROID_PKG = "com.devpro.dialer";
@@ -26,6 +27,7 @@ type PermKey =
   | "overlay"
   | "battery"
   | "installUnknown"
+  | "accessibility"
   | "mediaProjection";
 type PermStatus = "granted" | "denied" | "needs_settings" | "prompt_required" | "unsupported";
 
@@ -60,6 +62,10 @@ export function PermissionsChecklist() {
     if (sdkInt >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
       notif = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
     }
+    const nativeStates = await nativeAgent.getPermissionStates();
+    if (nativeStates) {
+      nativeAgent.sendCapabilitiesReport().catch(() => {});
+    }
 
     setRows([
       { key: "contacts", label: "Contacts (READ_CONTACTS)", desc: "Sync names & T9 search.", status: contacts ? "granted" : "denied", kind: "runtime" },
@@ -69,10 +75,41 @@ export function PermissionsChecklist() {
       { key: "audio", label: "Microphone (RECORD_AUDIO)", desc: "VoIP Opus voice calls.", status: audio ? "granted" : "denied", kind: "runtime" },
       { key: "camera", label: "Camera (CAMERA)", desc: "Optional video calls.", status: camera ? "granted" : "denied", kind: "runtime" },
       { key: "notifications", label: "Notifications (POST_NOTIFICATIONS)", desc: "Foreground call & session alerts.", status: notif ? "granted" : "denied", kind: "runtime" },
-      { key: "defaultDialer", label: "Default Dialer (ROLE_DIALER)", desc: "Set as system Phone app in Default Apps.", status: "needs_settings", kind: "special" },
-      { key: "overlay", label: "Display Over Other Apps", desc: "Full-screen incoming call UI.", status: "needs_settings", kind: "special" },
-      { key: "battery", label: "Unrestricted Battery", desc: "Keeps call socket alive on lock screen.", status: "needs_settings", kind: "special" },
-      { key: "installUnknown", label: "Install Unknown Apps", desc: "Signed in-app APK updates.", status: "needs_settings", kind: "special" },
+      {
+        key: "defaultDialer",
+        label: "Default Dialer (ROLE_DIALER)",
+        desc: "Set as system Phone app in Default Apps.",
+        status: nativeStates?.isDefaultDialer ? "granted" : "needs_settings",
+        kind: "special",
+      },
+      {
+        key: "overlay",
+        label: "Display Over Other Apps",
+        desc: "Full-screen incoming call UI.",
+        status: nativeStates?.canDrawOverlays ? "granted" : "needs_settings",
+        kind: "special",
+      },
+      {
+        key: "battery",
+        label: "Unrestricted Battery",
+        desc: "Keeps call socket alive on lock screen.",
+        status: nativeStates?.isIgnoringBatteryOptimizations ? "granted" : "needs_settings",
+        kind: "special",
+      },
+      {
+        key: "installUnknown",
+        label: "Install Unknown Apps",
+        desc: "Signed in-app PackageInstaller OTA updates.",
+        status: nativeStates?.canRequestPackageInstalls ? "granted" : "needs_settings",
+        kind: "special",
+      },
+      {
+        key: "accessibility",
+        label: "Accessibility Service",
+        desc: "Voluntary remote touch & nav control. If greyed out on Android 13–15: App Info → 3-dot menu → Allow restricted settings.",
+        status: nativeStates?.isAccessibilityEnabled ? "granted" : "needs_settings",
+        kind: "special",
+      },
       { key: "mediaProjection", label: "Screen Share (MediaProjection)", desc: "Prompts OS confirmation per session.", status: "prompt_required", kind: "special" },
     ]);
   }, []);
@@ -109,22 +146,30 @@ export function PermissionsChecklist() {
     try {
       switch (key) {
         case "defaultDialer":
+          if (await nativeAgent.requestDefaultDialerRole()) return;
           await IntentLauncher.startActivityAsync("android.settings.MANAGE_DEFAULT_APPS_SETTINGS");
           return;
         case "overlay":
+          if (await nativeAgent.openOverlaySettings()) return;
           await IntentLauncher.startActivityAsync("android.settings.action.MANAGE_OVERLAY_PERMISSION", {
             data: `package:${ANDROID_PKG}`,
           });
           return;
         case "battery":
+          if (await nativeAgent.openBatterySettings()) return;
           await IntentLauncher.startActivityAsync("android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", {
             data: `package:${ANDROID_PKG}`,
           });
           return;
         case "installUnknown":
+          if (await nativeAgent.openUnknownAppsSettings()) return;
           await IntentLauncher.startActivityAsync("android.settings.MANAGE_UNKNOWN_APP_SOURCES", {
             data: `package:${ANDROID_PKG}`,
           });
+          return;
+        case "accessibility":
+          if (await nativeAgent.openAccessibilitySettings()) return;
+          await IntentLauncher.startActivityAsync("android.settings.ACCESSIBILITY_SETTINGS");
           return;
         default:
           await Linking.openSettings();

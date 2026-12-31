@@ -13,6 +13,7 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
+import { nativeAgent } from "./nativeAgent";
 import { API_BASE } from "../theme";
 import type { RelayMessage } from "./messages";
 
@@ -176,6 +177,7 @@ export class ConsentRemoteSession {
       });
       const data = (await resp.json().catch(() => ({}))) as {
         ok?: boolean;
+        url?: string;
         token?: string;
         roomName?: string;
         error?: string;
@@ -187,10 +189,22 @@ export class ConsentRemoteSession {
         });
         return;
       }
+      if (nativeAgent.available && Platform.OS === "android") {
+        const targetRoom = data.roomName ?? roomName;
+        await nativeAgent.requestMediaProjection(targetRoom, data.url, data.token);
+        this.emit({
+          roomName: targetRoom,
+          tokenReady: true,
+          pendingScreenRoom: null,
+          lastError: null,
+          lastCommand: `${targetRoom}: Launched Android MediaProjection consent prompt.`,
+        });
+        return;
+      }
       const platformNote =
         Platform.OS === "ios"
           ? "iOS sandbox blocks background screen capture. Use ReplayKit Broadcast."
-          : "LiveKit token ready — native MediaProjection video capture requires the VOIP Agent APK.";
+          : "LiveKit token ready — rebuild with native plugin to launch MediaProjection.";
       this.emit({
         roomName: data.roomName ?? roomName,
         tokenReady: true,
