@@ -45,7 +45,8 @@
         "FOREGROUND_SERVICE_MICROPHONE",
         "FOREGROUND_SERVICE_MEDIA_PROJECTION",
         "REQUEST_INSTALL_PACKAGES"
-      ]
+      ],
+      "versionCode": 18
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -54,7 +55,13 @@
       "bundleIdentifier": "com.devpro.dialer",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Microphone access is required for VoIP calls."
-      }
+      },
+      "buildNumber": "18"
+    },
+    "extra": {
+      "releaseTag": "1.0.17-18-OTAPF",
+      "buildNumber": 18,
+      "releaseCode": "OTA"
     }
   }
 }

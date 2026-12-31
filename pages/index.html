@@ -401,7 +401,7 @@
               const apkLink = document.getElementById("apkLink");
               if (m.apkUrl) {
                 apkLink.href = m.apkUrl;
-                apkLink.textContent = "Download APK · v" + (m.version || tag);
+                apkLink.textContent = "Download APK · " + (m.releaseTag || ("v" + m.version));
               }
             }
           } catch {

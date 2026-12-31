@@ -218,21 +218,71 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          cat <<EOF > latest.json
-          {
-            "version": "${VERSION}",
-            "android": {
-              "url": "https://github.com/${REPO}/releases/download/v${VERSION}/${APK_NAME}",
-              "sha256": "${APK_SHA256}"
-            },
-            "ios": {
-              "url": "https://github.com/${REPO}/releases/download/v${VERSION}/devpro-dialer-${VERSION}-unsigned.ipa",
-              "sha256": ""
-            },
-            "publishedAt": "${PUBLISHED_AT}"
-          }
-          EOF
+          BUILD_NUM=$(echo "$VERSION" | cut -s -d- -f2)
+          if ! echo "$BUILD_NUM" | grep -qE '^[0-9]+$'; then
+            BUILD_NUM=0
+          fi
+          export PUBLISHED_AT BUILD_NUM
+          node -e '
+            const fs = require("node:fs");
+            const v = process.env.VERSION;
+            const repo = process.env.REPO;
+            const b = Number.parseInt(process.env.BUILD_NUM || "0", 10) || 0;
+            const manifest = {
+              version: v,
+              releaseTag: v,
+              buildNumber: b,
+              android: {
+                url: `https://github.com/${repo}/releases/download/v${v}/${process.env.APK_NAME}`,
+                sha256: process.env.APK_SHA256,
+              },
+              ios: {
+                url: `https://github.com/${repo}/releases/download/v${v}/devpro-dialer-${v}-unsigned.ipa`,
+                sha256: "",
+              },
+              notes: `DevPro Dialer ${v} (build ${b})`,
+              publishedAt: process.env.PUBLISHED_AT,
+            };
+            fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
           jq . latest.json
+
+      - name: Register release in Worker D1 app_releases (if publish token secret is set)
+        if: env.UPDATES_PUBLISH_TOKEN != ''
+        env:
+          UPDATES_PUBLISH_TOKEN: ${{ secrets.UPDATES_PUBLISH_TOKEN }}
+          WORKER_HTTP_URL: ${{ vars.WORKER_HTTP_URL || 'https://voip-cluster-hub.som-ceo-0704.workers.dev' }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const m = JSON.parse(fs.readFileSync("latest.json", "utf8"));
+            const body = {
+              app: "dialer",
+              version: m.version,
+              releaseTag: m.releaseTag,
+              buildNumber: m.buildNumber,
+              arch: "universal",
+              url: m.android.url,
+              sha256: m.android.sha256,
+              signature: m.android.sha256,
+              notes: m.notes,
+            };
+            (async () => {
+              const r = await fetch(`${process.env.WORKER_HTTP_URL}/api/updates/publish`, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${process.env.UPDATES_PUBLISH_TOKEN}`,
+                },
+                body: JSON.stringify(body),
+              });
+              if (!r.ok) {
+                const txt = await r.text();
+                throw new Error(`publish dialer failed: HTTP ${r.status} ${txt}`);
+              }
+              console.log("D1_PUBLISH_DIALER=OK", m.releaseTag, "build", m.buildNumber);
+            })();
+          '
 
       - uses: softprops/action-gh-release@v2
         with:
