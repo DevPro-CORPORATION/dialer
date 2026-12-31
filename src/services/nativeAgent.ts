@@ -5,6 +5,7 @@
  */
 
 import { NativeModules, Platform } from "react-native";
+import type { DualEnvelopeMessage } from "./envelopeCrypto";
 
 export interface NativePermissionStates {
   canDrawOverlays: boolean;
@@ -130,5 +131,13 @@ export const nativeAgent = {
   async requestDefaultDialerRole(): Promise<boolean> {
     if (!rawModule) return false;
     return rawModule.requestDefaultDialerRole();
+  },
+
+  emitDualEnvelope(envelope: DualEnvelopeMessage, sender: (msg: DualEnvelopeMessage) => void): void {
+    sender(envelope);
+  },
+
+  ackDualEnvelope(msgId: string, ackFn: (id: string) => void): void {
+    ackFn(msgId);
   },
 };

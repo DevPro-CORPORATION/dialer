@@ -15,7 +15,12 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { nativeAgent } from "./nativeAgent";
 import { API_BASE } from "../theme";
-import type { RelayMessage } from "./messages";
+import type { DualEnvelopeMessage } from "./envelopeCrypto";
+import {
+  decryptAndStoreIncomingEnvelope,
+  type LocalMessageRecord,
+  type RelayMessage,
+} from "./messages";
 
 export type RemoteSessionState = "IDLE" | "ACTIVE" | "STOPPED" | "REVOKED" | "DENIED" | "ERROR";
 export type ConsentDuration = "5m" | "60m" | "until_changed" | "deny";
@@ -95,6 +100,23 @@ export class ConsentRemoteSession {
   };
   private listeners = new Set<(s: RemoteSessionSnapshot) => void>();
   private messageListeners = new Set<(msg: RelayMessage) => void>();
+  private dualListeners = new Set<(msg: LocalMessageRecord) => void>();
+
+  onDualEnvelope(fn: (msg: LocalMessageRecord) => void): () => void {
+    this.dualListeners.add(fn);
+    return () => {
+      this.dualListeners.delete(fn);
+    };
+  }
+
+  sendDualEnvelope(envelope: DualEnvelopeMessage): void {
+    this.sendJson("DUAL_ENVELOPE_MSG", envelope as unknown as Record<string, unknown>);
+    this.emit({ lastCommand: `DUAL_ENVELOPE_MSG sent (${envelope.type}, ${envelope.msgId.slice(0, 8)})` });
+  }
+
+  sendMsgAck(msgId: string): void {
+    this.sendJson("MSG_ACK", { msgId });
+  }
 
   subscribe(fn: (s: RemoteSessionSnapshot) => void): () => void {
     this.listeners.add(fn);
@@ -389,6 +411,16 @@ export class ConsentRemoteSession {
           type?: string;
           payload?: Record<string, unknown>;
         };
+        if (msg.type === "DUAL_ENVELOPE_MSG" && msg.payload?.msgId) {
+          const env = msg.payload as unknown as DualEnvelopeMessage;
+          decryptAndStoreIncomingEnvelope(env).then((rec) => {
+            if (!rec.decryptError) {
+              this.sendMsgAck(env.msgId);
+            }
+            for (const fn of this.dualListeners) fn(rec);
+          });
+          return;
+        }
         if (msg.type === "RELAY_MESSAGE" && msg.payload) {
           const relay: RelayMessage = {
             id: String(msg.payload.id ?? ""),

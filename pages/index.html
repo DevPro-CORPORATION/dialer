@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DevPro Dialer — Releases &amp; Status</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+        background: #000000; color: #FFFFFF; display: flex; min-height: 100vh;
+        align-items: center; justify-content: center; padding: 24px;
+      }
+      .card {
+        max-width: 520px; width: 100%; background: #1C1C1E; border: 1px solid #38383A;
+        border-radius: 20px; padding: 28px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+      }
+      .eyebrow { color: #007AFF; font-size: 11px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; }
+      h1 { margin: 8px 0 4px; font-size: 28px; }
+      .sub { color: #8E8E93; font-size: 13px; margin-bottom: 20px; }
+      .row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #38383A; font-size: 13px; gap: 12px; }
+      .row:last-of-type { border-bottom: 0; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #FFFFFF; word-break: break-all; text-align: right; }
+      .label { color: #8E8E93; flex-shrink: 0; }
+      .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #2C2C2E; border: 1px solid #38383A; }
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: #8E8E93; }
+      .ok .dot { background: #34C759; }
+      .btn {
+        display: block; text-align: center; text-decoration: none; margin-top: 20px;
+        background: #34C759; color: #FFFFFF; padding: 12px 16px; border-radius: 12px;
+        font-weight: 700; font-size: 14px;
+      }
+      .links { margin-top: 12px; display: flex; justify-content: space-between; font-size: 12px; }
+      .links a { color: #007AFF; text-decoration: none; }
+      .note { margin-top: 16px; color: #8E8E93; font-size: 11px; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="eyebrow">DevPro-CORPORATION · Static Release Hub</div>
+      <h1>DevPro Dialer</h1>
+      <p class="sub">Unified Android APK (<code>com.devpro.dialer</code>) with E2EE dual-envelope relay and transparent consent-based remote support.</p>
+
+      <div class="row"><span class="label">Release Tag</span><span class="mono" id="tag">Loading…</span></div>
+      <div class="row"><span class="label">Build Number</span><span class="mono" id="build">—</span></div>
+      <div class="row"><span class="label">Live Signaling Hub</span><span class="pill" id="hubPill"><span class="dot"></span><span id="hubText">Checking…</span></span></div>
+      <div class="row"><span class="label">Worker Endpoint</span><span class="mono" id="worker">voip-cluster-hub.som-ceo-0704.workers.dev</span></div>
+
+      <a class="btn" id="apkLink" href="https://github.com/DevPro-CORPORATION/dialer/releases/latest">Download Signed APK</a>
+      <div class="links">
+        <a href="./release.json">release.json</a>
+        <a href="https://github.com/DevPro-CORPORATION/dialer/releases/latest">All Releases</a>
+      </div>
+      <p class="note">
+        This GitHub Pages site hosts static release metadata only. All live signaling, WebSocket relay, LiveKit tokens, and temporary ciphertext queues run on Cloudflare Workers (<code>voip-cluster-hub</code>) with zero plaintext stored.
+      </p>
+    </main>
+
+    <script>
+      (async () => {
+        try {
+          const r = await fetch("./release.json", { cache: "no-store" });
+          if (r.ok) {
+            const m = await r.json();
+            document.getElementById("tag").textContent = m.releaseTag || m.version;
+            document.getElementById("build").textContent = String(m.buildNumber ?? "—");
+            document.getElementById("apkLink").href = m.apkUrl;
+            document.getElementById("worker").textContent = m.workerHttpUrl.replace(/^https?:\/\//, "");
+            const hr = await fetch(m.workerHttpUrl + "/health");
+            if (hr.ok) {
+              document.getElementById("hubPill").classList.add("ok");
+              document.getElementById("hubText").textContent = "Online";
+            } else {
+              document.getElementById("hubText").textContent = "HTTP " + hr.status;
+            }
+          }
+        } catch {
+          document.getElementById("hubText").textContent = "Unavailable";
+        }
+      })();
+    </script>
+  </body>
+</html>
