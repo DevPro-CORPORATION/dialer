@@ -13,7 +13,6 @@
     },
     "plugins": [
       "expo-asset",
-      "./plugins/withMediaProjectionService",
       "./plugins/withUnifiedVoipAgent",
       [
         "expo-build-properties",
@@ -38,15 +37,22 @@
         "READ_CALL_LOG",
         "READ_PHONE_STATE",
         "CALL_PHONE",
+        "ANSWER_PHONE_CALLS",
+        "MANAGE_OWN_CALLS",
         "POST_NOTIFICATIONS",
         "SYSTEM_ALERT_WINDOW",
         "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_MICROPHONE",
         "FOREGROUND_SERVICE_MEDIA_PROJECTION",
-        "REQUEST_INSTALL_PACKAGES"
+        "FOREGROUND_SERVICE_PHONE_CALL",
+        "REQUEST_INSTALL_PACKAGES",
+        "VIBRATE",
+        "USE_FULL_SCREEN_INTENT",
+        "MODIFY_AUDIO_SETTINGS",
+        "BLUETOOTH_CONNECT"
       ],
-      "versionCode": 18
+      "versionCode": 19
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -56,12 +62,12 @@
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Microphone access is required for VoIP calls."
       },
-      "buildNumber": "18"
+      "buildNumber": "19"
     },
     "extra": {
-      "releaseTag": "1.0.17-18-OTAPF",
-      "buildNumber": 18,
-      "releaseCode": "OTA"
+      "releaseTag": "1.0.17-19-FIXZS",
+      "buildNumber": 19,
+      "releaseCode": "FIX"
     }
   }
 }

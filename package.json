@@ -1,12 +1,12 @@
 {
   "name": "devpro-dialer",
-  "version": "1.0.17-18-OTAPF",
+  "version": "1.0.17-19-FIXZS",
   "private": true,
   "main": "node_modules/expo/AppEntry.js",
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

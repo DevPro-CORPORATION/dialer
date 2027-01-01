@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { nativeAgent } from "../services/nativeAgent";
 import { formatDuration } from "../services/phoneStore";
 import { Colors } from "../theme";
 
@@ -108,7 +109,10 @@ export function ActiveCallView({
                 <TouchableOpacity
                   key={d}
                   style={styles.dtmfKey}
-                  onPress={() => setDtmf((prev) => prev + d)}
+                  onPress={() => {
+                    nativeAgent.sendDtmf(d).catch(() => {});
+                    setDtmf((prev) => prev + d);
+                  }}
                 >
                   <Text style={styles.dtmfText}>{d}</Text>
                 </TouchableOpacity>
@@ -119,13 +123,30 @@ export function ActiveCallView({
       ) : (
         /* 3x2 Action Grid */
         <View style={styles.grid}>
-          <GridBtn label="Audio" active={speaker} sub={speaker ? "Speaker" : "Earpiece"} onPress={() => setSpeaker((v) => !v)} />
+          <GridBtn
+            label="Audio"
+            active={speaker}
+            sub={speaker ? "Speaker" : "Earpiece"}
+            onPress={() => {
+              const next = !speaker;
+              setSpeaker(next);
+              nativeAgent.toggleSpeaker(next).catch(() => {});
+            }}
+          />
           <GridBtn label="Video" disabled sub="Audio-only VoIP" onPress={() => {}} />
           <GridBtn
             label={held ? "Hold" : "Mute"}
             active={muted || held}
             sub={held ? "Tap to resume" : "Hold: long-press"}
-            onPress={() => (held ? setHeld(false) : setMuted((v) => !v))}
+            onPress={() => {
+              if (held) {
+                setHeld(false);
+              } else {
+                const next = !muted;
+                setMuted(next);
+                nativeAgent.toggleMute(next).catch(() => {});
+              }
+            }}
             onLongPress={() => setHeld((v) => !v)}
           />
           <GridBtn label="Add Call" disabled sub="Carrier only" onPress={() => {}} />

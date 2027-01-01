@@ -3,6 +3,7 @@ import {
   Alert,
   Linking,
   Modal,
+  PermissionsAndroid,
   Platform,
   SafeAreaView,
   ScrollView,
@@ -195,18 +196,46 @@ export default function App() {
     })();
 
     const unSub = remoteSession.subscribe(setRemoteSnap);
+    const unCall = nativeAgent.subscribeCallState((snap) => {
+      if (!snap) {
+        setActiveCall(null);
+        setIncomingPeer(null);
+        return;
+      }
+      if (snap.state === "RINGING" && snap.direction === "in") {
+        setIncomingPeer({
+          number: snap.number,
+          ownerName: snap.displayName || snap.number,
+          status: snap.kind === "sim" ? "UNKNOWN" : "VERIFIED",
+          spamReports: 0,
+          updatedAt: snap.startedAtMs,
+        });
+      } else if (snap.state === "DIALING" || snap.state === "CONNECTING" || snap.state === "ACTIVE" || snap.state === "HOLDING") {
+        setIncomingPeer(null);
+        setActiveCall((prev) => ({
+          name: snap.displayName || prev?.name || "",
+          number: snap.number,
+          callId: snap.callId,
+          livekitRoom: snap.livekitRoom ?? `call-${snap.number}`,
+          startedAt: snap.connectedAtMs ?? snap.startedAtMs,
+          minimized: prev?.callId === snap.callId ? prev.minimized : false,
+        }));
+      }
+    });
     return () => {
       active = false;
       unSub();
+      unCall();
       remoteSession.disconnect();
     };
   }, []);
 
-  // Incoming CALL_RING -> enforce blocked callers, else vibrate + full-screen IncomingCallView
+  // Incoming CALL_RING -> enforce blocked callers; native CallAudioManager rings on Android.
   useEffect(() => {
     const incoming = remoteSnap.incomingCall;
     if (incoming) {
       if (blocked.includes(incoming.fromId)) {
+        nativeAgent.rejectCall().catch(() => {});
         remoteSession.respondToCall(incoming, false);
         pushRecent({
           id: `${Date.now()}`,
@@ -216,7 +245,9 @@ export default function App() {
         }).then(setRecents);
         return;
       }
-      Vibration.vibrate([0, 800, 600], true);
+      if (!nativeAgent.available) {
+        Vibration.vibrate([0, 800, 600], true);
+      }
       setScreeningNote(null);
       setIncomingPeer({
         number: incoming.fromId,
@@ -296,9 +327,37 @@ export default function App() {
 
     const callId = `call-${Date.now()}`;
     const livekitRoom = `call-${trimmed}`;
-    remoteSession.sendCallRing(trimmed, callId, livekitRoom);
 
     if (isPstnNumber(trimmed)) {
+      if (nativeAgent.available && Platform.OS === "android") {
+        const permStatus = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CALL_PHONE);
+        if (permStatus !== PermissionsAndroid.RESULTS.GRANTED) {
+          Alert.alert("Permission Required", "Grant Phone Calls (CALL_PHONE) permission to place SIM calls.");
+          return;
+        }
+        const perms = await nativeAgent.getPermissionStates();
+        if (perms && !perms.isDefaultDialer) {
+          nativeAgent.requestDefaultDialerRole().catch(() => {});
+        }
+        try {
+          await nativeAgent.placeSimCall(trimmed);
+          setActiveCall({
+            name: displayName || cid.ownerName || "",
+            number: trimmed,
+            callId,
+            livekitRoom,
+            startedAt: Date.now(),
+            minimized: false,
+          });
+          return;
+        } catch (err) {
+          Alert.alert(
+            "SIM Call Failed",
+            err instanceof Error ? err.message : "TelecomManager.placeCall failed."
+          );
+          return;
+        }
+      }
       const telUrl = `tel:${trimmed.replace(/\s+/g, "")}`;
       const canTel = await Linking.canOpenURL(telUrl).catch(() => false);
       if (canTel) {
@@ -306,6 +365,14 @@ export default function App() {
         return;
       }
     }
+
+    // Outgoing VoIP call: start native ToneGenerator ringback immediately.
+    if (nativeAgent.available && Platform.OS === "android") {
+      nativeAgent
+        .startOutgoingVoipRingback(callId, trimmed, displayName || cid.ownerName || trimmed, livekitRoom)
+        .catch(() => {});
+    }
+    remoteSession.sendCallRing(trimmed, callId, livekitRoom);
 
     setActiveCall({
       name: displayName || cid.ownerName || "",
@@ -435,6 +502,8 @@ export default function App() {
         }}
         onAccept={() => {
           Vibration.cancel();
+          nativeAgent.stopRingAudio().catch(() => {});
+          nativeAgent.answerCall().catch(() => {});
           const inc = remoteSnap.incomingCall;
           if (inc) remoteSession.respondToCall(inc, true);
           setActiveCall({
@@ -449,6 +518,8 @@ export default function App() {
         }}
         onDecline={() => {
           Vibration.cancel();
+          nativeAgent.stopRingAudio().catch(() => {});
+          nativeAgent.rejectCall().catch(() => {});
           if (remoteSnap.incomingCall) {
             remoteSession.respondToCall(remoteSnap.incomingCall, false);
             pushRecent({
@@ -475,6 +546,7 @@ export default function App() {
         onMinimize={() => setActiveCall((prev) => (prev ? { ...prev, minimized: true } : null))}
         onOpenInfo={() => setInfoTarget({ name: activeCall.name, number: activeCall.number })}
         onEndCall={() => {
+          nativeAgent.hangupCall().catch(() => {});
           remoteSession.sendCallHangup(activeCall.number, activeCall.callId, "hangup");
           setActiveCall(null);
         }}

@@ -163,6 +163,40 @@ class VoipForegroundService : Service() {
         sendJson("SCREEN_ERROR", JSONObject().put("reason", reason))
     }
 
+    fun sendCallAccept(targetDeviceId: String, callId: String, livekitRoom: String?) {
+        sendJson(
+            "CALL_ACCEPT",
+            JSONObject()
+                .put("callId", callId)
+                .put("targetDeviceId", targetDeviceId)
+                .put("livekitRoom", livekitRoom ?: "call-$activeDeviceId")
+        )
+    }
+
+    fun sendCallHangup(targetDeviceId: String, callId: String, reason: String = "hangup") {
+        sendJson(
+            "CALL_HANGUP",
+            JSONObject()
+                .put("callId", callId)
+                .put("targetDeviceId", targetDeviceId)
+                .put("reason", reason)
+        )
+    }
+
+    private fun appBuildMetadata(): Pair<String, Long> {
+        return runCatching {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            val name = info.versionName ?: "1.0.0"
+            name to code
+        }.getOrDefault("1.0.0" to 0L)
+    }
+
     private fun sendJson(type: String, payload: JSONObject) {
         val frame = JSONObject()
             .put("type", type)
@@ -221,12 +255,15 @@ class VoipForegroundService : Service() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 backoffMs = 1_000L
                 wsConnected = true
+                val (verName, verCode) = appBuildMetadata()
                 sendJson(
                     "DIALER_HELLO",
                     JSONObject()
                         .put("platform", "android")
                         .put("label", "DevPro Dialer (android)")
                         .put("supportsNativeControl", true)
+                        .put("appVersion", verName)
+                        .put("buildNumber", verCode)
                 )
                 sendCapabilitiesReport()
             }
@@ -287,7 +324,32 @@ class VoipForegroundService : Service() {
             "NAV_ACTION" -> RemoteControlService.instance?.executeNavAction(payload.optString("action"))
             "KILL_ALL_SESSIONS" -> {
                 stopService(Intent(this, ScreenStreamService::class.java))
+                ActiveCallManager.hangupCall(applicationContext)
                 controlLockOwner = null
+            }
+            "CALL_RING" -> {
+                val callId = payload.optString("callId").ifBlank { "voip-${System.currentTimeMillis()}" }
+                val fromId = frame.optString("deviceId").ifBlank { payload.optString("fromId", "caller") }
+                val room = payload.optString("livekitRoom").ifBlank { "call-$activeDeviceId" }
+                ActiveCallManager.startIncomingVoipCall(applicationContext, callId, fromId, room)
+            }
+            "CALL_ACCEPT" -> {
+                ActiveCallManager.updateVoipCallState(applicationContext, "CONNECTED")
+            }
+            "CALL_STATE" -> {
+                val st = payload.optString("state", payload.optString("callState", ""))
+                if (st.isNotBlank()) {
+                    ActiveCallManager.updateVoipCallState(applicationContext, st)
+                }
+            }
+            "CALL_HANGUP" -> {
+                val reason = payload.optString("reason").uppercase()
+                val terminal = when {
+                    reason.contains("BUSY") -> "BUSY"
+                    reason.contains("REJECT") || reason.contains("DECLINE") -> "REJECTED"
+                    else -> "ENDED"
+                }
+                ActiveCallManager.updateVoipCallState(applicationContext, terminal)
             }
         }
     }

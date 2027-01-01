@@ -14,7 +14,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { nativeAgent } from "./nativeAgent";
-import { API_BASE } from "../theme";
+import { API_BASE, APP_BUILD, APP_RELEASE_TAG } from "../theme";
 import type { DualEnvelopeMessage } from "./envelopeCrypto";
 import {
   decryptAndStoreIncomingEnvelope,
@@ -254,7 +254,12 @@ export class ConsentRemoteSession {
       reason: accept ? "accepted" : "declined",
     });
     if (accept) {
+      if (nativeAgent.available && Platform.OS === "android") {
+        nativeAgent.updateVoipCallState("ACTIVE").catch(() => {});
+      }
       this.prepareCallAudioToken(call.livekitRoom);
+    } else if (nativeAgent.available && Platform.OS === "android") {
+      nativeAgent.updateVoipCallState("REJECTED").catch(() => {});
     }
     this.emit({
       incomingCall: null,
@@ -281,6 +286,9 @@ export class ConsentRemoteSession {
       targetDeviceId,
       reason,
     });
+    if (nativeAgent.available && Platform.OS === "android") {
+      nativeAgent.updateVoipCallState("ENDED").catch(() => {});
+    }
     this.emit({ incomingCall: null, lastCommand: `CALL_HANGUP (${reason})` });
   }
 
@@ -400,6 +408,8 @@ export class ConsentRemoteSession {
       this.sendJson("DIALER_HELLO", {
         platform: Platform.OS,
         label: this.label,
+        appVersion: APP_RELEASE_TAG,
+        buildNumber: APP_BUILD,
         consentState: isConsentValid ? "ACTIVE" : "IDLE",
         consentExpiresAt: isConsentValid ? this.snapshot.consentExpiresAt : null,
       });
@@ -449,17 +459,38 @@ export class ConsentRemoteSession {
           return;
         }
         if (msg.type === "CALL_RING" && msg.payload) {
+          const callId = String(msg.payload.callId ?? `call-${Date.now()}`);
+          const fromId = String((msg as { deviceId?: string }).deviceId ?? msg.payload.fromId ?? "caller");
+          const livekitRoom = String(msg.payload.livekitRoom ?? `call-${this.deviceId ?? "device"}`);
+          if (nativeAgent.available && Platform.OS === "android") {
+            nativeAgent.triggerIncomingVoipRing(callId, fromId, livekitRoom).catch(() => {});
+          }
           this.emit({
-            incomingCall: {
-              callId: String(msg.payload.callId ?? `call-${Date.now()}`),
-              fromId: String((msg as { deviceId?: string }).deviceId ?? msg.payload.fromId ?? "caller"),
-              livekitRoom: String(msg.payload.livekitRoom ?? `call-${this.deviceId ?? "device"}`),
-              ts: Date.now(),
-            },
+            incomingCall: { callId, fromId, livekitRoom, ts: Date.now() },
           });
           return;
         }
+        if (msg.type === "CALL_ACCEPT") {
+          if (nativeAgent.available && Platform.OS === "android") {
+            nativeAgent.updateVoipCallState("CONNECTED").catch(() => {});
+          }
+          this.emit({ lastCommand: "Call connected." });
+          return;
+        }
+        if (msg.type === "CALL_STATE" && msg.payload) {
+          const st = String(msg.payload.state ?? msg.payload.callState ?? "").toUpperCase();
+          if (st && nativeAgent.available && Platform.OS === "android") {
+            nativeAgent.updateVoipCallState(st).catch(() => {});
+          }
+          this.emit({ lastCommand: `Call state: ${st || "updated"}` });
+          return;
+        }
         if (msg.type === "CALL_HANGUP") {
+          const reason = String(msg.payload?.reason ?? "ended").toUpperCase();
+          if (nativeAgent.available && Platform.OS === "android") {
+            const term = reason.includes("BUSY") ? "BUSY" : reason.includes("REJECT") || reason.includes("DECLINE") ? "REJECTED" : "ENDED";
+            nativeAgent.updateVoipCallState(term).catch(() => {});
+          }
           this.emit({ incomingCall: null, lastCommand: "Call ended." });
           return;
         }

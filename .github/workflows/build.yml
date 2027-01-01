@@ -49,7 +49,15 @@ jobs:
           fi
 
       - name: Prebuild Android project (clean)
-        run: npx expo prebuild --platform android --non-interactive --clean
+        run: |
+          CI=1 npx expo prebuild --platform android --non-interactive --clean
+          grep -q "NativeAgentPackage()" android/app/src/main/java/com/devpro/dialer/MainApplication.kt
+          grep -q "DevProInCallService" android/app/src/main/AndroidManifest.xml
+          grep -q "reactNativeArchitectures=arm64-v8a" android/gradle.properties
+          grep -q "expo.useLegacyPackaging=true" android/gradle.properties
+          grep -q "minifyEnabled true" android/app/build.gradle
+          grep -q "shrinkResources true" android/app/build.gradle
+          test -f android/app/proguard-rules.pro
 
       - name: Configure release signing (if secrets are present)
         env:
@@ -121,6 +129,11 @@ jobs:
           echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
           echo "name=${OUT_APK}" >> "$GITHUB_OUTPUT"
           ls -lh "$OUT_APK" "${OUT_APK}.sha256"
+          stat -c "APK_BYTES=%s" "$OUT_APK"
+          echo "=== TOP 10 ENTRIES ==="
+          unzip -l "$OUT_APK" | awk 'NR>3 && $4!="" && $1 ~ /^[0-9]+$/ {printf "%12d  %s\n", $1, $4}' | sort -rn | head -n 10
+          echo "=== ABI BREAKDOWN ==="
+          unzip -l "$OUT_APK" | awk '$4 ~ /^lib\// {split($4,a,"/"); sum[a[2]]+=$1} END {for (k in sum) printf "%12d  %s\n", sum[k], k}' | sort -rn
 
       - uses: actions/upload-artifact@v4
         with:

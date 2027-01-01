@@ -1,10 +1,10 @@
 /**
- * Typed React Native JS bridge to the unified native Android agent
- * (`com.devpro.dialer.agent.NativeAgentModule`).
+ * Typed React Native JS bridge to the unified native Android agent & Telecom
+ * call engine (`com.devpro.dialer.agent.NativeAgentModule`).
  * Safely degrades to explicit fallback values on iOS or unlinked dev builds.
  */
 
-import { NativeModules, Platform } from "react-native";
+import { NativeEventEmitter, NativeModules, Platform } from "react-native";
 import type { DualEnvelopeMessage } from "./envelopeCrypto";
 
 export interface NativePermissionStates {
@@ -28,9 +28,44 @@ export interface NativeServiceStatus {
   supportsNativeControl: boolean;
 }
 
+export interface NativeCallState {
+  callId: string;
+  number: string;
+  displayName: string;
+  direction: "in" | "out";
+  kind: "sim" | "voip";
+  state: string;
+  muted: boolean;
+  speaker: boolean;
+  startedAtMs: number;
+  connectedAtMs: number | null;
+  livekitRoom: string | null;
+}
+
 interface NativeAgentSpec {
   getPermissionStates(): Promise<NativePermissionStates>;
   getServiceStatus(): Promise<NativeServiceStatus>;
+  placeSimCall(number: string): Promise<boolean>;
+  answerCall(): Promise<boolean>;
+  rejectCall(): Promise<boolean>;
+  hangupCall(): Promise<boolean>;
+  toggleMute(desired: boolean | null): Promise<boolean>;
+  toggleSpeaker(desired: boolean | null): Promise<boolean>;
+  sendDtmf(digit: string): Promise<boolean>;
+  startOutgoingVoipRingback(
+    callId: string,
+    number: string,
+    displayName: string | null,
+    livekitRoom: string | null
+  ): Promise<boolean>;
+  updateVoipCallState(state: string): Promise<boolean>;
+  triggerIncomingVoipRing(
+    callId: string,
+    fromId: string,
+    livekitRoom: string | null
+  ): Promise<boolean>;
+  stopRingAudio(): Promise<boolean>;
+  getActiveCall(): Promise<NativeCallState | null>;
   startAgent(deviceId: string, workerWsUrl?: string | null): Promise<boolean>;
   stopAgent(): Promise<boolean>;
   severSession(reason?: string | null): Promise<boolean>;
@@ -46,15 +81,27 @@ interface NativeAgentSpec {
   openUnknownAppsSettings(): Promise<boolean>;
   openAccessibilitySettings(): Promise<boolean>;
   requestDefaultDialerRole(): Promise<boolean>;
+  addListener(eventName: string): void;
+  removeListeners(count: number): void;
 }
 
 const rawModule: NativeAgentSpec | undefined =
   Platform.OS === "android" ? (NativeModules.NativeAgent as NativeAgentSpec | undefined) : undefined;
 
+const emitter = rawModule ? new NativeEventEmitter(rawModule) : null;
+
 export const isNativeAgentAvailable = Boolean(rawModule);
 
 export const nativeAgent = {
   available: isNativeAgentAvailable,
+
+  subscribeCallState(handler: (state: NativeCallState | null) => void): () => void {
+    if (!emitter) return () => {};
+    const sub = emitter.addListener("DevProCallState", (payload) => {
+      handler((payload as NativeCallState | null | undefined) ?? null);
+    });
+    return () => sub.remove();
+  },
 
   async getPermissionStates(): Promise<NativePermissionStates | null> {
     if (!rawModule) return null;
@@ -69,6 +116,86 @@ export const nativeAgent = {
     if (!rawModule) return null;
     try {
       return await rawModule.getServiceStatus();
+    } catch {
+      return null;
+    }
+  },
+
+  async placeSimCall(number: string): Promise<boolean> {
+    if (!rawModule) {
+      throw new Error("Native Telecom SIM call engine unavailable on this build.");
+    }
+    return rawModule.placeSimCall(number);
+  },
+
+  async answerCall(): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.answerCall();
+  },
+
+  async rejectCall(): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.rejectCall();
+  },
+
+  async hangupCall(): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.hangupCall();
+  },
+
+  async toggleMute(desired: boolean | null = null): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.toggleMute(desired);
+  },
+
+  async toggleSpeaker(desired: boolean | null = null): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.toggleSpeaker(desired);
+  },
+
+  async sendDtmf(digit: string): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.sendDtmf(digit);
+  },
+
+  async startOutgoingVoipRingback(
+    callId: string,
+    number: string,
+    displayName?: string,
+    livekitRoom?: string
+  ): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.startOutgoingVoipRingback(
+      callId,
+      number,
+      displayName ?? null,
+      livekitRoom ?? null
+    );
+  },
+
+  async updateVoipCallState(state: string): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.updateVoipCallState(state);
+  },
+
+  async triggerIncomingVoipRing(
+    callId: string,
+    fromId: string,
+    livekitRoom?: string
+  ): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.triggerIncomingVoipRing(callId, fromId, livekitRoom ?? null);
+  },
+
+  async stopRingAudio(): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.stopRingAudio();
+  },
+
+  async getActiveCall(): Promise<NativeCallState | null> {
+    if (!rawModule) return null;
+    try {
+      return await rawModule.getActiveCall();
     } catch {
       return null;
     }
