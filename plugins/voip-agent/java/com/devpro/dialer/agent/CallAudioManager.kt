@@ -221,6 +221,15 @@ object CallAudioManager {
         }
     }
 
+    /** Short native notification chime for high-priority `ORG_BROADCAST` alerts. */
+    fun playAlertChime() {
+        runCatching {
+            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 280)
+            mainHandler.postDelayed({ runCatching { tg.release() } }, 400L)
+        }
+    }
+
     private fun acquireVoiceFocus(am: AudioManager) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)

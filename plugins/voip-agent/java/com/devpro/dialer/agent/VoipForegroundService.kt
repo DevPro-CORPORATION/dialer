@@ -351,6 +351,13 @@ class VoipForegroundService : Service() {
                 }
                 ActiveCallManager.updateVoipCallState(applicationContext, terminal)
             }
+            "CALL_TERMINATE" -> {
+                ActiveCallManager.hangupCall(applicationContext)
+                CallAudioManager.stopAll(applicationContext, resetAudioMode = true)
+            }
+            "ORG_BROADCAST" -> {
+                CallAudioManager.playAlertChime()
+            }
         }
     }
 

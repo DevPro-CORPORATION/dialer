@@ -52,7 +52,7 @@
         "MODIFY_AUDIO_SETTINGS",
         "BLUETOOTH_CONNECT"
       ],
-      "versionCode": 19
+      "versionCode": 20
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -62,12 +62,12 @@
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Microphone access is required for VoIP calls."
       },
-      "buildNumber": "19"
+      "buildNumber": "20"
     },
     "extra": {
-      "releaseTag": "1.0.17-19-FIXZS",
-      "buildNumber": 19,
-      "releaseCode": "FIX"
+      "releaseTag": "1.0.17-20-UIX60",
+      "buildNumber": 20,
+      "releaseCode": "UIX"
     }
   }
 }

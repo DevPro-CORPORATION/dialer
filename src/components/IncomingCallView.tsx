@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { MorphCallSurface, WaveformRing } from "../lib/motion";
 import { TrustBadge } from "./TrustBadge";
 import type { CallerIdResult } from "../services/callerId";
 import { Colors } from "../theme";
@@ -61,13 +62,12 @@ export function IncomingCallView({
 
   return (
     <SafeAreaView style={styles.root}>
+      <MorphCallSurface>
       {/* Contact Poster Backdrop */}
       <View style={styles.posterBg}>
         <Text style={styles.eyebrow}>INCOMING CALL · VOIP</Text>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>
-            {(peer.ownerName || peer.number || "?").charAt(0).toUpperCase()}
-          </Text>
+        <View style={{ marginVertical: 14 }}>
+          <WaveformRing active={true} muted={false} size={136} />
         </View>
         <Text style={styles.callerName}>{peer.ownerName || peer.number}</Text>
         <Text style={styles.callerNum}>{peer.number}</Text>
@@ -138,12 +138,13 @@ export function IncomingCallView({
           </View>
         )}
       </View>
+      </MorphCallSurface>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#061410", justifyContent: "space-between" },
+  root: { flex: 1, backgroundColor: Colors.obsidian, justifyContent: "space-between" },
   posterBg: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24, gap: 8 },
   eyebrow: { color: "rgba(255,255,255,0.65)", fontSize: 12, letterSpacing: 2, fontWeight: "600" },
   avatar: {

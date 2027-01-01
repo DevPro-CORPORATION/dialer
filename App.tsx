@@ -1,13 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert,
+  AppState,
   Linking,
   Modal,
   PermissionsAndroid,
   Platform,
   SafeAreaView,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -19,7 +19,10 @@ import { StatusBar } from "expo-status-bar";
 import { ActiveCallView } from "./src/components/ActiveCallView";
 import { ContactInfoModal } from "./src/components/ContactInfoModal";
 import { IncomingCallView } from "./src/components/IncomingCallView";
+import { RoomsTab } from "./src/components/RoomsTab";
+import { SettingsTab } from "./src/components/SettingsTab";
 import { VoipSettingsModal } from "./src/components/VoipSettingsModal";
+import { ActiveTabPill, SpringKeypadButton } from "./src/lib/motion";
 import {
   checkWorkerHealth,
   getRecents,
@@ -30,8 +33,8 @@ import {
   type CallerIdResult,
   type RecentEntry,
 } from "./src/services/callerId";
+import { nativeAgent } from "./src/services/nativeAgent";
 import {
-  formatDuration,
   formatRelativeTime,
   loadPhoneState,
   matchT9,
@@ -40,20 +43,22 @@ import {
   saveDefaultSim,
   saveFavorites,
   saveLayoutMode,
-  saveVoicemails,
   type ContactItem,
-  type FavoriteAction,
-  type FavoriteItem,
   type LayoutMode,
   type SimLine,
-  type VoicemailItem,
 } from "./src/services/phoneStore";
 import {
   getOrCreateDeviceId,
   remoteSession,
   type RemoteSessionSnapshot,
 } from "./src/services/remoteSession";
-import { nativeAgent } from "./src/services/nativeAgent";
+import {
+  DEFAULT_CLOUD_URL,
+  loadSavedServerConfig,
+  switchActiveServer,
+  verifyServerInfo,
+  type ServerInfo,
+} from "./src/services/serverConfig";
 import {
   checkForAppUpdate,
   downloadAndInstallUpdate,
@@ -62,12 +67,16 @@ import {
 } from "./src/services/updater";
 import { Colors } from "./src/theme";
 
-type ClassicTab = "favorites" | "recents" | "contacts" | "keypad" | "voicemail";
-type UnifiedTab = "calls" | "contacts" | "keypad" | "search";
-type ActiveTab = ClassicTab | UnifiedTab;
+type MainTab = "keypad" | "calls" | "rooms" | "settings";
+type CallMode = "sim" | "voip";
 
 const SECRET_CODES = new Set(["*#*#8647#*#*", "*#8647#"]);
-const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ#".split("");
+const TABS: Array<{ key: MainTab; label: string }> = [
+  { key: "keypad", label: "Keypad" },
+  { key: "calls", label: "Calls" },
+  { key: "rooms", label: "Rooms" },
+  { key: "settings", label: "Settings" },
+];
 
 const KEYPAD_ROWS: Array<Array<{ digit: string; sub: string; longVal?: string }>> = [
   [
@@ -86,25 +95,28 @@ const KEYPAD_ROWS: Array<Array<{ digit: string; sub: string; longVal?: string }>
     { digit: "9", sub: "WXYZ" },
   ],
   [
-    { digit: "*", sub: ",", longVal: "," },
+    { digit: "*", sub: "," },
     { digit: "0", sub: "+", longVal: "+" },
-    { digit: "#", sub: ";", longVal: ";" },
+    { digit: "#", sub: ";" },
   ],
 ];
 
 export default function App() {
+  const [tab, setTab] = useState<MainTab>("keypad");
+  const [tabBarWidth, setTabBarWidth] = useState(0);
+  const [callMode, setCallMode] = useState<CallMode>("sim");
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("classic");
-  const [tab, setTab] = useState<ActiveTab>("keypad");
   const [defaultSim, setDefaultSim] = useState<SimLine>("P");
+  const [isDefaultDialer, setIsDefaultDialer] = useState(true);
 
-  // Persistent Phone data (zero mock/demo records)
-  const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
+  const [serverUrl, setServerUrl] = useState(DEFAULT_CLOUD_URL);
+  const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
+
+  const [favorites, setFavorites] = useState<Array<{ id: string; name: string; number: string; action: "call" | "message" | "video" | "mail"; createdAt: number }>>([]);
   const [contacts, setContacts] = useState<ContactItem[]>([]);
   const [recents, setRecents] = useState<RecentEntry[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
-  const [voicemails, setVoicemails] = useState<VoicemailItem[]>([]);
 
-  // Identity & Remote Session
   const [identity, setIdentity] = useState<string | null>(null);
   const [deviceId, setDeviceId] = useState("");
   const [remoteSnap, setRemoteSnap] = useState<RemoteSessionSnapshot>({
@@ -115,13 +127,14 @@ export default function App() {
     pendingScreenRoom: null,
     tokenReady: false,
     incomingCall: null,
+    adminTerminatedCall: null,
+    broadcast: null,
     consentDuration: null,
     consentExpiresAt: null,
     lastError: null,
     lastCommand: null,
   });
 
-  // Hidden VoIP Settings Modal (ONLY via secret dial code or 3s header long-press)
   const [voipSettingsOpen, setVoipSettingsOpen] = useState(false);
   const [healthText, setHealthText] = useState("Not checked");
   const [pairCodeInput, setPairCodeInput] = useState("");
@@ -135,25 +148,13 @@ export default function App() {
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [tick, setTick] = useState(Date.now());
 
-  // Keypad & Search state
   const [dialInput, setDialInput] = useState("");
-  const [t9Expanded, setT9Expanded] = useState(false);
-  const [recentsFilter, setRecentsFilter] = useState<"all" | "missed">("all");
-  const [recentsSearch, setRecentsSearch] = useState("");
-  const [contactSearch, setContactSearch] = useState("");
-  const [contactGroup, setContactGroup] = useState<"all" | "favorites" | "blocked">("all");
-  const [selectedVmId, setSelectedVmId] = useState<string | null>(null);
-  const [vmSpeaker, setVmSpeaker] = useState(false);
-
-  // Modals: Contact Info, Add Contact / Favorite
+  const [callsFilter, setCallsFilter] = useState<"all" | "missed">("all");
   const [infoTarget, setInfoTarget] = useState<{ name: string; number: string; email?: string } | null>(null);
-  const [addModal, setAddModal] = useState<{ mode: "contact" | "favorite"; number?: string } | null>(null);
+  const [addContactOpen, setAddContactOpen] = useState(false);
   const [addName, setAddName] = useState("");
   const [addNumber, setAddNumber] = useState("");
-  const [addEmail, setAddEmail] = useState("");
-  const [addFavAction, setAddFavAction] = useState<FavoriteAction>("call");
 
-  // Call state
   const [incomingPeer, setIncomingPeer] = useState<CallerIdResult | null>(null);
   const [screeningNote, setScreeningNote] = useState<string | null>(null);
   const [activeCall, setActiveCall] = useState<{
@@ -165,32 +166,46 @@ export default function App() {
     minimized: boolean;
   } | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
-  const contactsScrollRef = useRef<ScrollView | null>(null);
+
+  const refreshDefaultDialer = async () => {
+    if (Platform.OS !== "android") return;
+    if (nativeAgent.available) {
+      const held = await nativeAgent.isDefaultDialer();
+      setIsDefaultDialer(held);
+    } else {
+      setIsDefaultDialer(true);
+    }
+  };
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const [savedId, recs, phone] = await Promise.all([
+      const [cfg, savedId, recs, phone] = await Promise.all([
+        loadSavedServerConfig(),
         getSavedIdentity(),
         getRecents(),
         loadPhoneState(),
       ]);
       if (!active) return;
+      setServerUrl(cfg.url);
+      setServerInfo(cfg.info);
+      verifyServerInfo(cfg.url).then((inf) => active && setServerInfo(inf)).catch(() => {});
       setIdentity(savedId);
       setRecents(recs);
       setFavorites(phone.favorites);
       setContacts(phone.contacts);
       setBlocked(phone.blocked);
-      setVoicemails(phone.voicemails);
       setLayoutMode(phone.layoutMode);
       setDefaultSim(phone.defaultSim);
       const devId = await getOrCreateDeviceId(savedId);
       if (!active) return;
       setDeviceId(devId);
       if (nativeAgent.available) {
-        nativeAgent.startAgent(devId).catch(() => {});
+        const wsUrl = cfg.url.replace(/^https:\/\//i, "wss://").replace(/^http:\/\//i, "ws://") + "/ws";
+        nativeAgent.startAgent(devId, wsUrl).catch(() => {});
         nativeAgent.sendCapabilitiesReport().catch(() => {});
       }
+      refreshDefaultDialer().catch(() => {});
       await remoteSession.connect(savedId);
       checkForAppUpdate().then((res) => active && setUpdateInfo(res)).catch(() => {});
     })();
@@ -210,7 +225,12 @@ export default function App() {
           spamReports: 0,
           updatedAt: snap.startedAtMs,
         });
-      } else if (snap.state === "DIALING" || snap.state === "CONNECTING" || snap.state === "ACTIVE" || snap.state === "HOLDING") {
+      } else if (
+        snap.state === "DIALING" ||
+        snap.state === "CONNECTING" ||
+        snap.state === "ACTIVE" ||
+        snap.state === "HOLDING"
+      ) {
         setIncomingPeer(null);
         setActiveCall((prev) => ({
           name: snap.displayName || prev?.name || "",
@@ -222,10 +242,15 @@ export default function App() {
         }));
       }
     });
+    const appSub = AppState.addEventListener("change", (s) => {
+      if (s === "active") refreshDefaultDialer().catch(() => {});
+    });
+
     return () => {
       active = false;
       unSub();
       unCall();
+      appSub.remove();
       remoteSession.disconnect();
     };
   }, []);
@@ -245,9 +270,7 @@ export default function App() {
         }).then(setRecents);
         return;
       }
-      if (!nativeAgent.available) {
-        Vibration.vibrate([0, 800, 600], true);
-      }
+      if (!nativeAgent.available) Vibration.vibrate([0, 800, 600], true);
       setScreeningNote(null);
       setIncomingPeer({
         number: incoming.fromId,
@@ -262,13 +285,21 @@ export default function App() {
     return () => Vibration.cancel();
   }, [remoteSnap.incomingCall, blocked]);
 
+  // Administrator CALL_TERMINATE toast + auto-dismiss
+  useEffect(() => {
+    if (!remoteSnap.adminTerminatedCall) return;
+    setActiveCall(null);
+    setIncomingPeer(null);
+    const id = setTimeout(() => remoteSession.dismissAdminTerminatedToast(), 5000);
+    return () => clearTimeout(id);
+  }, [remoteSnap.adminTerminatedCall]);
+
   useEffect(() => {
     if (remoteSnap.state !== "ACTIVE" || !remoteSnap.consentExpiresAt) return;
     const id = setInterval(() => setTick(Date.now()), 1000);
     return () => clearInterval(id);
   }, [remoteSnap.state, remoteSnap.consentExpiresAt]);
 
-  // Secret code check inside Keypad
   const appendDigit = (val: string) => {
     setDialInput((prev) => {
       const next = prev + val;
@@ -280,34 +311,20 @@ export default function App() {
     });
   };
 
-  // T9 Predictive Matches above Keypad
   const t9Matches = useMemo(() => matchT9(dialInput, contacts), [dialInput, contacts]);
 
-  // Grouped Recents with consecutive call counts
-  const groupedRecents = useMemo(() => {
-    const filtered = recents.filter((r) => {
-      if (recentsFilter === "missed" && r.direction !== "missed") return false;
-      if (recentsSearch.trim() && !r.number.toLowerCase().includes(recentsSearch.toLowerCase())) {
-        return false;
-      }
-      return true;
-    });
+  const groupedCalls = useMemo(() => {
+    const filtered = recents.filter((r) => (callsFilter === "missed" ? r.direction === "missed" : true));
     const out: Array<RecentEntry & { count: number }> = [];
     for (const r of filtered) {
       const last = out[out.length - 1];
-      if (last && last.number === r.number && last.direction === r.direction) {
-        last.count += 1;
-      } else {
-        out.push({ ...r, count: 1 });
-      }
+      if (last && last.number === r.number && last.direction === r.direction) last.count += 1;
+      else out.push({ ...r, count: 1 });
     }
     return out;
-  }, [recents, recentsFilter, recentsSearch]);
+  }, [recents, callsFilter]);
 
-  const isPstnNumber = (val: string) =>
-    /^[+\d][\d\s\-().*#]{2,}$/.test(val) && !val.startsWith("wire#") && !val.startsWith("@");
-
-  const startCall = async (num: string, displayName?: string) => {
+  const startCall = async (num: string, displayName?: string, modeOverride?: CallMode) => {
     const trimmed = num.trim();
     if (!trimmed) return;
     if (SECRET_CODES.has(trimmed)) {
@@ -315,6 +332,7 @@ export default function App() {
       setVoipSettingsOpen(true);
       return;
     }
+    const mode = modeOverride ?? callMode;
     const cid = await lookupCallerId(trimmed);
     const updated = await pushRecent({
       id: `${Date.now()}`,
@@ -328,16 +346,12 @@ export default function App() {
     const callId = `call-${Date.now()}`;
     const livekitRoom = `call-${trimmed}`;
 
-    if (isPstnNumber(trimmed)) {
+    if (mode === "sim" && !trimmed.startsWith("wire#") && !trimmed.startsWith("@")) {
       if (nativeAgent.available && Platform.OS === "android") {
-        const permStatus = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CALL_PHONE);
-        if (permStatus !== PermissionsAndroid.RESULTS.GRANTED) {
-          Alert.alert("Permission Required", "Grant Phone Calls (CALL_PHONE) permission to place SIM calls.");
+        const perm = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CALL_PHONE);
+        if (perm !== PermissionsAndroid.RESULTS.GRANTED) {
+          Alert.alert("Permission Required", "Grant Phone Calls (CALL_PHONE) to place SIM calls.");
           return;
-        }
-        const perms = await nativeAgent.getPermissionStates();
-        if (perms && !perms.isDefaultDialer) {
-          nativeAgent.requestDefaultDialerRole().catch(() => {});
         }
         try {
           await nativeAgent.placeSimCall(trimmed);
@@ -351,29 +365,23 @@ export default function App() {
           });
           return;
         } catch (err) {
-          Alert.alert(
-            "SIM Call Failed",
-            err instanceof Error ? err.message : "TelecomManager.placeCall failed."
-          );
+          Alert.alert("SIM Call Failed", err instanceof Error ? err.message : "TelecomManager.placeCall failed.");
           return;
         }
       }
       const telUrl = `tel:${trimmed.replace(/\s+/g, "")}`;
-      const canTel = await Linking.canOpenURL(telUrl).catch(() => false);
-      if (canTel) {
+      if (await Linking.canOpenURL(telUrl).catch(() => false)) {
         Linking.openURL(telUrl).catch(() => {});
         return;
       }
     }
 
-    // Outgoing VoIP call: start native ToneGenerator ringback immediately.
     if (nativeAgent.available && Platform.OS === "android") {
       nativeAgent
         .startOutgoingVoipRingback(callId, trimmed, displayName || cid.ownerName || trimmed, livekitRoom)
         .catch(() => {});
     }
     remoteSession.sendCallRing(trimmed, callId, livekitRoom);
-
     setActiveCall({
       name: displayName || cid.ownerName || "",
       number: trimmed,
@@ -384,74 +392,25 @@ export default function App() {
     });
   };
 
-  const handleOpenAdd = (mode: "contact" | "favorite", number = "") => {
-    setAddName("");
-    setAddNumber(number);
-    setAddEmail("");
-    setAddFavAction("call");
-    setAddModal({ mode, number });
-  };
-
-  const submitAddModal = async () => {
-    const num = addNumber.trim();
-    if (!num) return;
-    if (addModal?.mode === "favorite") {
-      const next: FavoriteItem[] = [
-        {
-          id: `${Date.now()}`,
-          name: addName.trim() || num,
-          number: num,
-          action: addFavAction,
-          createdAt: Date.now(),
-        },
-        ...favorites,
-      ];
-      setFavorites(next);
-      await saveFavorites(next);
-    } else {
-      const next: ContactItem[] = [
-        {
-          id: `${Date.now()}`,
-          name: addName.trim() || num,
-          number: num,
-          email: addEmail.trim() || undefined,
-          createdAt: Date.now(),
-        },
-        ...contacts,
-      ].sort((a, b) => a.name.localeCompare(b.name));
-      setContacts(next);
-      await saveContacts(next);
+  const handleSwitchServer = async (nextUrl: string) => {
+    const res = await switchActiveServer(nextUrl);
+    setServerUrl(res.url);
+    setServerInfo(res.info);
+    if (nativeAgent.available && deviceId) {
+      const wsUrl = res.url.replace(/^https:\/\//i, "wss://").replace(/^http:\/\//i, "ws://") + "/ws";
+      nativeAgent.startAgent(deviceId, wsUrl).catch(() => {});
     }
-    setAddModal(null);
-  };
-
-  const toggleBlock = async (num: string) => {
-    const next = blocked.includes(num) ? blocked.filter((b) => b !== num) : [...blocked, num];
-    setBlocked(next);
-    await saveBlocked(next);
-  };
-
-  const toggleFavorite = async (name: string, number: string) => {
-    const exists = favorites.some((f) => f.number === number);
-    const next = exists
-      ? favorites.filter((f) => f.number !== number)
-      : [{ id: `${Date.now()}`, name: name || number, number, action: "call" as FavoriteAction, createdAt: Date.now() }, ...favorites];
-    setFavorites(next);
-    await saveFavorites(next);
+    await remoteSession.reconnectToActiveServer();
   };
 
   const promptConsent = () => {
-    Alert.alert(
-      "Remote Share & Touch Control",
-      "Choose how long the Admin Console may view/control this device:",
-      [
-        { text: "Allow for 5 minutes", onPress: () => remoteSession.setConsent("5m", identity) },
-        { text: "Allow for 60 minutes", onPress: () => remoteSession.setConsent("60m", identity) },
-        { text: "Allow until I change it", onPress: () => remoteSession.setConsent("until_changed", identity) },
-        { text: "Deny", style: "destructive", onPress: () => remoteSession.setConsent("deny", identity) },
-        { text: "Cancel", style: "cancel" },
-      ]
-    );
+    Alert.alert("Remote Share & Touch Control", "Choose how long the Admin Console may connect:", [
+      { text: "5 minutes", onPress: () => remoteSession.setConsent("5m", identity) },
+      { text: "60 minutes", onPress: () => remoteSession.setConsent("60m", identity) },
+      { text: "Until changed", onPress: () => remoteSession.setConsent("until_changed", identity) },
+      { text: "Deny", style: "destructive", onPress: () => remoteSession.setConsent("deny", identity) },
+      { text: "Cancel", style: "cancel" },
+    ]);
   };
 
   const handleReport = async (target: CallerIdResult, action: "spam" | "safe") => {
@@ -464,25 +423,7 @@ export default function App() {
     }
   };
 
-  const openHiddenSettings = () => setVoipSettingsOpen(true);
-
-  const visibleTabs: Array<{ key: ActiveTab; label: string }> =
-    layoutMode === "classic"
-      ? [
-          { key: "favorites", label: "Favorites" },
-          { key: "recents", label: "Recents" },
-          { key: "contacts", label: "Contacts" },
-          { key: "keypad", label: "Keypad" },
-          { key: "voicemail", label: "Voicemail" },
-        ]
-      : [
-          { key: "calls", label: "Calls" },
-          { key: "contacts", label: "Contacts" },
-          { key: "keypad", label: "Keypad" },
-          { key: "search", label: "Search" },
-        ];
-
-  // Full-screen Incoming Call overlay
+  // Full-screen Incoming Call Overlay
   if (incomingPeer) {
     return (
       <IncomingCallView
@@ -494,12 +435,12 @@ export default function App() {
         onQuickReply={(txt) => {
           Alert.alert("Reply Sent", txt);
           Vibration.cancel();
+          nativeAgent.stopRingAudio().catch(() => {});
+          nativeAgent.rejectCall().catch(() => {});
           if (remoteSnap.incomingCall) remoteSession.respondToCall(remoteSnap.incomingCall, false);
           setIncomingPeer(null);
         }}
-        onScreenCall={() => {
-          setScreeningNote("Live Voicemail active — waiting for caller speech (native transcript requires VOIP Agent).");
-        }}
+        onScreenCall={() => setScreeningNote("Live Voicemail active — waiting for caller speech.")}
         onAccept={() => {
           Vibration.cancel();
           nativeAgent.stopRingAudio().catch(() => {});
@@ -522,12 +463,7 @@ export default function App() {
           nativeAgent.rejectCall().catch(() => {});
           if (remoteSnap.incomingCall) {
             remoteSession.respondToCall(remoteSnap.incomingCall, false);
-            pushRecent({
-              id: `${Date.now()}`,
-              number: remoteSnap.incomingCall.fromId,
-              direction: "missed",
-              ts: Date.now(),
-            }).then(setRecents);
+            pushRecent({ id: `${Date.now()}`, number: remoteSnap.incomingCall.fromId, direction: "missed", ts: Date.now() }).then(setRecents);
           }
           setIncomingPeer(null);
         }}
@@ -535,7 +471,7 @@ export default function App() {
     );
   }
 
-  // Full-screen Active In-Call overlay (when not minimized)
+  // Full-screen Active Call Overlay
   if (activeCall && !activeCall.minimized) {
     return (
       <ActiveCallView
@@ -554,22 +490,33 @@ export default function App() {
     );
   }
 
-  const filteredContacts = contacts.filter((c) => {
-    if (contactGroup === "favorites" && !favorites.some((f) => f.number === c.number)) return false;
-    if (contactGroup === "blocked" && !blocked.includes(c.number)) return false;
-    if (
-      contactSearch.trim() &&
-      !c.name.toLowerCase().includes(contactSearch.toLowerCase()) &&
-      !c.number.includes(contactSearch)
-    ) {
-      return false;
-    }
-    return true;
-  });
+  const activeTabIndex = TABS.findIndex((t) => t.key === tab);
 
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar style="light" translucent />
+
+      {/* Emergency Org Broadcast Banner */}
+      {remoteSnap.broadcast ? (
+        <View style={[styles.broadcastBanner, remoteSnap.broadcast.priority === "emergency" ? styles.broadcastEmerg : null]}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.broadcastTitle}>
+              {remoteSnap.broadcast.priority.toUpperCase()} · {remoteSnap.broadcast.title}
+            </Text>
+            <Text style={styles.broadcastMsg}>{remoteSnap.broadcast.message}</Text>
+          </View>
+          <TouchableOpacity onPress={() => remoteSession.dismissBroadcast()} style={styles.dismissBtn}>
+            <Text style={styles.dismissText}>✕</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {/* Admin Terminated Call Toast */}
+      {remoteSnap.adminTerminatedCall ? (
+        <View style={styles.termToast}>
+          <Text style={styles.termToastText}>Call ended by administrator</Text>
+        </View>
+      ) : null}
 
       {/* Minimized Active Call Pill */}
       {activeCall?.minimized ? (
@@ -577,243 +524,37 @@ export default function App() {
           style={styles.activePill}
           onPress={() => setActiveCall((prev) => (prev ? { ...prev, minimized: false } : null))}
         >
-          <Text style={styles.activePillText}>
-            ● {activeCall.name || activeCall.number} · Tap to return to call
-          </Text>
+          <Text style={styles.activePillText}>● {activeCall.name || activeCall.number} · Tap to return</Text>
         </TouchableOpacity>
-      ) : null}
-
-      {/* Incoming Screen Share Banner (foreground consent) */}
-      {remoteSnap.pendingScreenRoom ? (
-        <View style={styles.screenBanner}>
-          <Text style={styles.bannerTitle}>Screen Share Requested ({remoteSnap.pendingScreenRoom})</Text>
-          <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
-            <TouchableOpacity style={[styles.bannerBtn, { backgroundColor: Colors.green }]} onPress={promptConsent}>
-              <Text style={styles.bannerBtnText}>Allow</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.bannerBtn, { backgroundColor: Colors.elevated }]}
-              onPress={() => remoteSession.dismissScreenPrompt()}
-            >
-              <Text style={styles.bannerBtnText}>Decline</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
       ) : null}
 
       {/* Main Content */}
       <View style={styles.content}>
-        {/* FAVORITES */}
-        {tab === "favorites" ? (
-          <ScrollView contentContainerStyle={styles.scrollBody}>
-            <View style={styles.pageHeader}>
-              <Text style={styles.largeTitle}>Favorites</Text>
-              <TouchableOpacity onPress={() => handleOpenAdd("favorite")}>
-                <Text style={styles.headerAction}>+</Text>
-              </TouchableOpacity>
-            </View>
-            {favorites.length === 0 ? (
-              <Text style={styles.emptyText}>No favorites yet. Tap + to pin a contact shortcut.</Text>
-            ) : (
-              favorites.map((fav) => (
-                <TouchableOpacity
-                  key={fav.id}
-                  style={styles.listRow}
-                  onPress={() => startCall(fav.number, fav.name)}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.rowTitle}>{fav.name}</Text>
-                    <Text style={styles.rowSub}>
-                      {fav.action.toUpperCase()} · {fav.number}
-                    </Text>
-                  </View>
-                  <TouchableOpacity onPress={() => setInfoTarget({ name: fav.name, number: fav.number })}>
-                    <Text style={styles.infoIcon}>ⓘ</Text>
-                  </TouchableOpacity>
-                </TouchableOpacity>
-              ))
-            )}
-          </ScrollView>
-        ) : null}
-
-        {/* RECENTS (or UNIFIED CALLS) */}
-        {tab === "recents" || tab === "calls" ? (
-          <ScrollView contentContainerStyle={styles.scrollBody}>
-            <View style={styles.pageHeader}>
-              {/* 3-second long press opens hidden VoIP Settings */}
-              <TouchableOpacity delayLongPress={3000} onLongPress={openHiddenSettings} activeOpacity={1}>
-                <Text style={styles.largeTitle}>{tab === "calls" ? "Calls" : "Recents"}</Text>
-              </TouchableOpacity>
-              <View style={styles.segMini}>
-                {(["all", "missed"] as const).map((f) => (
-                  <TouchableOpacity
-                    key={f}
-                    style={[styles.segMiniBtn, recentsFilter === f ? styles.segMiniActive : null]}
-                    onPress={() => setRecentsFilter(f)}
-                  >
-                    <Text style={[styles.segMiniText, recentsFilter === f ? { color: "#FFF" } : null]}>
-                      {f === "all" ? "All" : "Missed"}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-
-            <TextInput
-              value={recentsSearch}
-              onChangeText={setRecentsSearch}
-              placeholder="Search calls"
-              placeholderTextColor={Colors.textSecondary}
-              style={styles.searchBar}
-            />
-
-            {tab === "calls" && favorites.length > 0 ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
-                {favorites.map((fav) => (
-                  <TouchableOpacity
-                    key={fav.id}
-                    style={styles.favChip}
-                    onPress={() => startCall(fav.number, fav.name)}
-                  >
-                    <Text style={styles.favChipText}>{fav.name}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            ) : null}
-
-            {groupedRecents.length === 0 ? (
-              <Text style={styles.emptyText}>No recent calls.</Text>
-            ) : (
-              groupedRecents.map((item) => (
-                <TouchableOpacity
-                  key={item.id}
-                  style={styles.listRow}
-                  onPress={() => startCall(item.number, item.callerId?.ownerName || undefined)}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.rowTitle}>
-                      {item.callerId?.ownerName || item.number}
-                      {item.count > 1 ? ` (${item.count})` : ""}
-                    </Text>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
-                      <Text style={styles.simTag}>{defaultSim}</Text>
-                      <Text style={styles.rowSub}>
-                        {item.direction === "out" ? "Outgoing" : "Incoming"} · {formatRelativeTime(item.ts)}
-                      </Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() =>
-                      setInfoTarget({
-                        name: item.callerId?.ownerName || "",
-                        number: item.number,
-                      })
-                    }
-                  >
-                    <Text style={styles.infoIcon}>ⓘ</Text>
-                  </TouchableOpacity>
-                </TouchableOpacity>
-              ))
-            )}
-
-            {tab === "calls" ? (
-              <View style={{ marginTop: 14 }}>
-                <Text style={styles.sectionSub}>VOICEMAIL</Text>
-                {voicemails.length === 0 ? (
-                  <Text style={styles.emptyText}>No voicemails.</Text>
-                ) : (
-                  voicemails.map((v) => (
-                    <Text key={v.id} style={styles.rowSub}>
-                      {v.from} · {formatDuration(v.durationSec)}
-                    </Text>
-                  ))
-                )}
-              </View>
-            ) : null}
-          </ScrollView>
-        ) : null}
-
-        {/* CONTACTS (and SEARCH) */}
-        {tab === "contacts" || tab === "search" ? (
-          <View style={{ flex: 1, flexDirection: "row" }}>
-            <ScrollView ref={contactsScrollRef} contentContainerStyle={[styles.scrollBody, { paddingRight: 28 }]}>
-              <View style={styles.pageHeader}>
-                <Text style={styles.largeTitle}>{tab === "search" ? "Search" : "Contacts"}</Text>
-                <TouchableOpacity onPress={() => handleOpenAdd("contact")}>
-                  <Text style={styles.headerAction}>+</Text>
-                </TouchableOpacity>
-              </View>
-              <TextInput
-                value={contactSearch}
-                onChangeText={setContactSearch}
-                placeholder="Search contacts or numbers"
-                placeholderTextColor={Colors.textSecondary}
-                style={styles.searchBar}
-              />
-              <View style={styles.groupRow}>
-                {(["all", "favorites", "blocked"] as const).map((g) => (
-                  <TouchableOpacity
-                    key={g}
-                    style={[styles.groupChip, contactGroup === g ? styles.groupActive : null]}
-                    onPress={() => setContactGroup(g)}
-                  >
-                    <Text style={[styles.groupText, contactGroup === g ? { color: "#FFF" } : null]}>
-                      {g.toUpperCase()}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Pinned My Card */}
-              <View style={styles.myCard}>
-                <Text style={styles.rowTitle}>My Card</Text>
-                <Text style={styles.rowSub}>{identity ?? (deviceId || "Not paired")}</Text>
-              </View>
-
-              {filteredContacts.length === 0 ? (
-                <Text style={styles.emptyText}>No contacts found. Tap + to add a contact.</Text>
-              ) : (
-                filteredContacts.map((c) => (
-                  <TouchableOpacity
-                    key={c.id}
-                    style={styles.listRow}
-                    onPress={() => setInfoTarget({ name: c.name, number: c.number, email: c.email })}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.rowTitle}>{c.name}</Text>
-                      <Text style={styles.rowSub}>{c.number}</Text>
-                    </View>
-                    <Text style={styles.infoIcon}>ⓘ</Text>
-                  </TouchableOpacity>
-                ))
-              )}
-            </ScrollView>
-
-            {/* Right-edge A-Z Scrubber */}
-            <View style={styles.scrubber}>
-              {ALPHABET.map((l) => (
-                <TouchableOpacity
-                  key={l}
-                  onPress={() => setContactSearch(l === "#" ? "" : l)}
-                >
-                  <Text style={styles.scrubLetter}>{l}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        ) : null}
-
-        {/* KEYPAD */}
         {tab === "keypad" ? (
           <View style={styles.keypadScreen}>
-            {/* Long-press header for 3 seconds opens hidden VoIP Settings */}
-            <TouchableOpacity
-              delayLongPress={3000}
-              onLongPress={openHiddenSettings}
-              activeOpacity={1}
-              style={styles.keypadHeader}
-            >
-              <Text style={styles.keypadHeaderTitle}>Keypad</Text>
+            {/* Top Mode Row: Server Pill + SIM/VoIP Toggle */}
+            <View style={styles.topStrip}>
+              <View style={styles.modeChip}>
+                <View style={[styles.wsDot, { backgroundColor: remoteSnap.wsConnected ? Colors.green : Colors.amber }]} />
+                <Text style={styles.modeChipText}>
+                  {serverInfo?.mode === "self-hosted" ? "SELF-HOSTED" : "CLOUD"}
+                </Text>
+              </View>
+
+              <View style={styles.segWrap}>
+                {(["sim", "voip"] as CallMode[]).map((m) => (
+                  <TouchableOpacity
+                    key={m}
+                    style={[styles.segBtn, callMode === m ? styles.segActive : null]}
+                    onPress={() => setCallMode(m)}
+                  >
+                    <Text style={[styles.segText, callMode === m ? { color: "#0a0a0c" } : null]}>
+                      {m.toUpperCase()}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
               <TouchableOpacity
                 style={styles.simPill}
                 onPress={async () => {
@@ -822,75 +563,85 @@ export default function App() {
                   await saveDefaultSim(next);
                 }}
               >
-                <Text style={styles.simPillText}>{defaultSim === "P" ? "P · Primary" : "S · Secondary"}</Text>
+                <Text style={styles.simPillText}>{defaultSim}</Text>
               </TouchableOpacity>
-            </TouchableOpacity>
+            </View>
 
-            {/* T9 Predictive Match Banner */}
+            {/* Default Dialer Prompt Banner (Android) */}
+            {Platform.OS === "android" && !isDefaultDialer ? (
+              <TouchableOpacity
+                style={styles.defaultBanner}
+                onPress={() => nativeAgent.requestDefaultDialer().then(refreshDefaultDialer)}
+              >
+                <Text style={styles.defaultBannerTitle}>Set DevPro as Default Phone App</Text>
+                <Text style={styles.defaultBannerSub}>Tap to enable native SIM calling (ROLE_DIALER)</Text>
+              </TouchableOpacity>
+            ) : null}
+
+            {/* T9 Match */}
             <View style={styles.t9Area}>
               {t9Matches.length > 0 ? (
-                <View style={styles.t9Card}>
-                  {(t9Expanded ? t9Matches : t9Matches.slice(0, 1)).map((m) => (
-                    <TouchableOpacity key={m.id} onPress={() => startCall(m.number, m.name)}>
-                      <Text style={styles.t9Match}>{m.name} · {m.number}</Text>
-                    </TouchableOpacity>
-                  ))}
-                  {t9Matches.length > 1 && !t9Expanded ? (
-                    <TouchableOpacity onPress={() => setT9Expanded(true)}>
-                      <Text style={styles.t9More}>{t9Matches.length - 1} more...</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
+                <TouchableOpacity
+                  style={styles.t9Card}
+                  onPress={() => startCall(t9Matches[0]!.number, t9Matches[0]!.name)}
+                >
+                  <Text style={styles.t9Text}>
+                    {t9Matches[0]!.name} · {t9Matches[0]!.number}
+                  </Text>
+                </TouchableOpacity>
               ) : null}
             </View>
 
-            {/* Display */}
+            {/* Dial Number Display */}
             <View style={styles.displayWrap}>
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                style={styles.dialNumber}
-              >
+              <Text numberOfLines={1} adjustsFontSizeToFit style={styles.dialNumber}>
                 {dialInput}
               </Text>
               {dialInput ? (
-                <TouchableOpacity onPress={() => handleOpenAdd("contact", dialInput)}>
-                  <Text style={styles.addNumLink}>Add Number</Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    setAddName("");
+                    setAddNumber(dialInput);
+                    setAddContactOpen(true);
+                  }}
+                >
+                  <Text style={styles.addNumLink}>Add Contact</Text>
                 </TouchableOpacity>
               ) : (
-                <TouchableOpacity onPress={() => setDialInput("")} style={styles.pastePill}>
-                  <Text style={styles.rowSub}>Ready to dial</Text>
-                </TouchableOpacity>
+                <Text style={styles.readyHint}>
+                  {callMode === "sim" ? "Physical SIM Telecom ready" : "Encrypted VoIP ready"}
+                </Text>
               )}
             </View>
 
-            {/* 3x4 Translucent Circular Grid */}
+            {/* Tactile Spring 3x4 Keypad */}
             <View style={styles.grid}>
               {KEYPAD_ROWS.map((row, ri) => (
                 <View key={ri} style={styles.gridRow}>
                   {row.map((k) => (
-                    <TouchableOpacity
+                    <SpringKeypadButton
                       key={k.digit}
-                      activeOpacity={0.6}
-                      style={styles.padCircle}
+                      digit={k.digit}
+                      sub={k.sub}
                       onPress={() => appendDigit(k.digit)}
-                      onLongPress={() => {
-                        if (k.longVal) appendDigit(k.longVal);
-                      }}
-                    >
-                      <Text style={styles.padDigit}>{k.digit}</Text>
-                      <Text style={styles.padSub}>{k.sub}</Text>
-                    </TouchableOpacity>
+                      onLongPress={k.longVal ? () => appendDigit(k.longVal!) : undefined}
+                    />
                   ))}
                 </View>
               ))}
             </View>
 
-            {/* Bottom Call Row */}
+            {/* Call / Backspace Row */}
             <View style={styles.callRow}>
               <View style={styles.sideSlot} />
-              <TouchableOpacity style={styles.callCircle} onPress={() => startCall(dialInput)}>
-                <Text style={styles.callCircleText}>Call</Text>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                style={[styles.callCircle, callMode === "voip" ? styles.callCircleGold : null]}
+                onPress={() => startCall(dialInput)}
+              >
+                <Text style={[styles.callText, callMode === "voip" ? { color: "#0a0a0c" } : null]}>
+                  {callMode === "sim" ? "Call" : "VoIP"}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.sideSlot}
@@ -903,68 +654,122 @@ export default function App() {
           </View>
         ) : null}
 
-        {/* VOICEMAIL */}
-        {tab === "voicemail" ? (
+        {tab === "calls" ? (
           <ScrollView contentContainerStyle={styles.scrollBody}>
             <View style={styles.pageHeader}>
-              <Text style={styles.largeTitle}>Voicemail</Text>
-              <TouchableOpacity onPress={() => setVmSpeaker((v) => !v)}>
-                <Text style={styles.blueLink}>{vmSpeaker ? "Speaker On" : "Earpiece"}</Text>
-              </TouchableOpacity>
+              <Text style={styles.largeTitle}>Calls</Text>
+              <View style={styles.segWrap}>
+                {(["all", "missed"] as const).map((f) => (
+                  <TouchableOpacity
+                    key={f}
+                    style={[styles.segBtn, callsFilter === f ? styles.segActive : null]}
+                    onPress={() => setCallsFilter(f)}
+                  >
+                    <Text style={[styles.segText, callsFilter === f ? { color: "#0a0a0c" } : null]}>
+                      {f.toUpperCase()}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
-            {voicemails.length === 0 ? (
-              <Text style={styles.emptyText}>No voicemails yet.</Text>
+
+            {groupedCalls.length === 0 ? (
+              <View style={styles.glassCard}>
+                <Text style={styles.emptyText}>No recent calls.</Text>
+              </View>
             ) : (
-              voicemails.map((vm) => (
+              groupedCalls.map((item) => (
                 <TouchableOpacity
-                  key={vm.id}
-                  style={styles.vmCard}
-                  onPress={() => setSelectedVmId(selectedVmId === vm.id ? null : vm.id)}
+                  key={item.id}
+                  style={styles.callRowCard}
+                  onPress={() => startCall(item.number, item.callerId?.ownerName || undefined)}
                 >
-                  <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                    <Text style={styles.rowTitle}>{vm.from}</Text>
-                    <Text style={styles.rowSub}>{formatDuration(vm.durationSec)}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.rowTitle, item.direction === "missed" ? { color: Colors.red } : null]}>
+                      {item.callerId?.ownerName || item.number}
+                      {item.count > 1 ? ` (${item.count})` : ""}
+                    </Text>
+                    <Text style={styles.rowSub}>
+                      {item.direction.toUpperCase()} · {formatRelativeTime(item.ts)}
+                    </Text>
                   </View>
-                  <Text style={styles.rowSub}>{formatRelativeTime(vm.ts)}</Text>
-                  {selectedVmId === vm.id ? (
-                    <View style={{ marginTop: 10, gap: 8 }}>
-                      <View style={styles.scrubberBar}>
-                        <View style={styles.scrubberFill} />
-                      </View>
-                      <Text style={styles.rowSub}>{vm.transcript || "No transcript available."}</Text>
-                      <View style={{ flexDirection: "row", gap: 16 }}>
-                        <TouchableOpacity onPress={() => Share.share({ message: vm.transcript || vm.from })}>
-                          <Text style={styles.blueLink}>Share</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={async () => {
-                            const next = voicemails.filter((x) => x.id !== vm.id);
-                            setVoicemails(next);
-                            await saveVoicemails(next);
-                          }}
-                        >
-                          <Text style={{ color: Colors.red, fontSize: 13, fontWeight: "600" }}>Delete</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  ) : null}
+                  <TouchableOpacity
+                    onPress={() => setInfoTarget({ name: item.callerId?.ownerName || "", number: item.number })}
+                  >
+                    <Text style={styles.infoIcon}>ⓘ</Text>
+                  </TouchableOpacity>
                 </TouchableOpacity>
               ))
             )}
           </ScrollView>
         ) : null}
+
+        {tab === "rooms" ? <RoomsTab deviceId={deviceId} /> : null}
+
+        {tab === "settings" ? (
+          <SettingsTab
+            deviceId={deviceId}
+            identity={identity}
+            serverUrl={serverUrl}
+            serverInfo={serverInfo}
+            wsConnected={remoteSnap.wsConnected}
+            isDefaultDialer={isDefaultDialer}
+            updateInfo={updateInfo}
+            updateBusy={updateBusy}
+            updateInstalling={updateInstalling}
+            updateProgress={updateProgress}
+            updateNote={updateNote}
+            updateError={updateError}
+            onSwitchServer={handleSwitchServer}
+            onRequestDefaultDialer={() => nativeAgent.requestDefaultDialer().then(refreshDefaultDialer)}
+            onCheckUpdate={async () => {
+              setUpdateBusy(true);
+              setUpdateError(null);
+              try {
+                const res = await checkForAppUpdate();
+                setUpdateInfo(res);
+                setUpdateNote(res.updateAvailable ? null : "Up to date.");
+              } catch (err) {
+                setUpdateError(err instanceof Error ? err.message : "Update check failed.");
+              } finally {
+                setUpdateBusy(false);
+              }
+            }}
+            onInstallUpdate={async () => {
+              if (!updateInfo) return;
+              setUpdateInstalling(true);
+              setUpdateError(null);
+              setUpdateProgress(0);
+              try {
+                setUpdateNote(await downloadAndInstallUpdate(updateInfo, setUpdateProgress));
+              } catch (err) {
+                setUpdateError(err instanceof Error ? err.message : "Install failed.");
+              } finally {
+                setUpdateInstalling(false);
+              }
+            }}
+            onManualDownload={() => {
+              if (updateInfo) openManualDownload(updateInfo);
+            }}
+            onOpenAdvanced={() => setVoipSettingsOpen(true)}
+          />
+        ) : null}
       </View>
 
-      {/* Frosted Translucent Bottom Tab Bar (NO VoIP Settings tab here!) */}
-      <View style={styles.tabBar}>
-        {visibleTabs.map((t) => (
+      {/* Frosted Liquid-Glass 4-Tab Bar with Spring Sliding Pill */}
+      <View
+        style={styles.tabBar}
+        onLayout={(e) => setTabBarWidth(e.nativeEvent.layout.width)}
+      >
+        <ActiveTabPill activeIndex={activeTabIndex} tabCount={TABS.length} barWidth={tabBarWidth} />
+        {TABS.map((t) => (
           <TouchableOpacity key={t.key} style={styles.tabBtn} onPress={() => setTab(t.key)}>
             <Text style={[styles.tabLabel, tab === t.key ? styles.tabActive : null]}>{t.label}</Text>
           </TouchableOpacity>
         ))}
       </View>
 
-      {/* Contact / Call Info (i) Modal */}
+      {/* Contact Info Modal */}
       {infoTarget ? (
         <ContactInfoModal
           visible={true}
@@ -982,70 +787,65 @@ export default function App() {
             const nm = infoTarget.name;
             setInfoTarget(null);
             if (a === "call") startCall(num, nm);
-            else Alert.alert(`${a.toUpperCase()}`, `Action queued for ${num}`);
           }}
-          onToggleFavorite={() => toggleFavorite(infoTarget.name, infoTarget.number)}
-          onToggleBlock={() => toggleBlock(infoTarget.number)}
+          onToggleFavorite={async () => {
+            const exists = favorites.some((f) => f.number === infoTarget.number);
+            const next = exists
+              ? favorites.filter((f) => f.number !== infoTarget.number)
+              : [{ id: `${Date.now()}`, name: infoTarget.name || infoTarget.number, number: infoTarget.number, action: "call" as const, createdAt: Date.now() }, ...favorites];
+            setFavorites(next);
+            await saveFavorites(next);
+          }}
+          onToggleBlock={async () => {
+            const next = blocked.includes(infoTarget.number)
+              ? blocked.filter((b) => b !== infoTarget.number)
+              : [...blocked, infoTarget.number];
+            setBlocked(next);
+            await saveBlocked(next);
+          }}
         />
       ) : null}
 
-      {/* Add Contact / Favorite Modal */}
-      <Modal visible={Boolean(addModal)} animationType="slide" transparent>
+      {/* Quick Add Contact Modal */}
+      <Modal visible={addContactOpen} animationType="fade" transparent>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.rowTitle}>
-              {addModal?.mode === "favorite" ? "New Favorite Shortcut" : "New Contact"}
-            </Text>
+            <Text style={styles.rowTitle}>Save Contact</Text>
             <TextInput
               value={addName}
               onChangeText={setAddName}
               placeholder="Name"
               placeholderTextColor={Colors.textSecondary}
-              style={styles.searchBar}
+              style={styles.modalInput}
             />
             <TextInput
               value={addNumber}
               onChangeText={setAddNumber}
-              placeholder="Phone or wire# number"
+              placeholder="Phone or wire#"
               placeholderTextColor={Colors.textSecondary}
-              style={styles.searchBar}
+              style={styles.modalInput}
             />
-            {addModal?.mode === "contact" ? (
-              <TextInput
-                value={addEmail}
-                onChangeText={setAddEmail}
-                placeholder="Email (optional)"
-                placeholderTextColor={Colors.textSecondary}
-                style={styles.searchBar}
-              />
-            ) : (
-              <View style={styles.groupRow}>
-                {(["call", "message", "video", "mail"] as FavoriteAction[]).map((a) => (
-                  <TouchableOpacity
-                    key={a}
-                    style={[styles.groupChip, addFavAction === a ? styles.groupActive : null]}
-                    onPress={() => setAddFavAction(a)}
-                  >
-                    <Text style={[styles.groupText, addFavAction === a ? { color: "#FFF" } : null]}>
-                      {a.toUpperCase()}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 14, marginTop: 6 }}>
-              <TouchableOpacity onPress={() => setAddModal(null)}>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 16 }}>
+              <TouchableOpacity onPress={() => setAddContactOpen(false)}>
                 <Text style={styles.rowSub}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity onPress={submitAddModal}>
-                <Text style={styles.blueLink}>Save</Text>
+              <TouchableOpacity
+                onPress={async () => {
+                  if (!addNumber.trim()) return;
+                  const next = [{ id: `${Date.now()}`, name: addName.trim() || addNumber.trim(), number: addNumber.trim(), createdAt: Date.now() }, ...contacts];
+                  setContacts(next);
+                  await saveContacts(next);
+                  setAddContactOpen(false);
+                }}
+              >
+                <Text style={{ color: Colors.gold, fontWeight: "700" }}>Save</Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
 
-      {/* Hidden VoIP Settings Modal */}
+      {/* Advanced Pairing / Consent / Updater Modal */}
       <VoipSettingsModal
         visible={voipSettingsOpen}
         onClose={() => setVoipSettingsOpen(false)}
@@ -1053,7 +853,6 @@ export default function App() {
         onChangeLayout={async (m) => {
           setLayoutMode(m);
           await saveLayoutMode(m);
-          setTab(m === "unified" ? "calls" : "keypad");
         }}
         deviceId={deviceId}
         identity={identity}
@@ -1100,11 +899,9 @@ export default function App() {
           setUpdateBusy(true);
           setUpdateError(null);
           try {
-            const res = await checkForAppUpdate();
-            setUpdateInfo(res);
-            setUpdateNote(res.updateAvailable ? null : "Up to date.");
+            setUpdateInfo(await checkForAppUpdate());
           } catch (err) {
-            setUpdateError(err instanceof Error ? err.message : "Update check failed.");
+            setUpdateError(err instanceof Error ? err.message : "Check failed.");
           } finally {
             setUpdateBusy(false);
           }
@@ -1133,103 +930,186 @@ export default function App() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.obsidian },
   content: { flex: 1 },
-  scrollBody: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 24, gap: 10 },
+  scrollBody: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 28, gap: 10 },
   pageHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 },
   largeTitle: { color: Colors.textPrimary, fontSize: 32, fontWeight: "700" },
-  headerAction: { color: Colors.blue, fontSize: 28, fontWeight: "400" },
-  searchBar: {
+  glassCard: {
     backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 16,
+    padding: 20,
+  },
+  emptyText: { color: Colors.textSecondary, fontSize: 13, textAlign: "center" },
+  callRowCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 14,
+    padding: 14,
+  },
+  rowTitle: { color: Colors.textPrimary, fontSize: 16, fontWeight: "600" },
+  rowSub: { color: Colors.textSecondary, fontSize: 11, marginTop: 2 },
+  infoIcon: { color: Colors.gold, fontSize: 20, paddingLeft: 8 },
+  keypadScreen: { flex: 1, justifyContent: "flex-end", paddingHorizontal: 22, paddingBottom: 18 },
+  topStrip: {
+    position: "absolute",
+    top: 10,
+    left: 18,
+    right: 18,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  modeChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  wsDot: { width: 6, height: 6, borderRadius: 3 },
+  modeChipText: { color: Colors.gold, fontSize: 9, fontWeight: "700", letterSpacing: 1 },
+  segWrap: {
+    flexDirection: "row",
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 999,
+    padding: 2,
+  },
+  segBtn: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999 },
+  segActive: { backgroundColor: Colors.gold },
+  segText: { color: Colors.textSecondary, fontSize: 10, fontWeight: "700", letterSpacing: 0.6 },
+  simPill: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: Colors.goldSoft,
+    borderWidth: 1,
+    borderColor: Colors.goldBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  simPillText: { color: Colors.gold, fontSize: 12, fontWeight: "700" },
+  defaultBanner: {
+    position: "absolute",
+    top: 52,
+    left: 18,
+    right: 18,
+    backgroundColor: Colors.goldSoft,
+    borderWidth: 1,
+    borderColor: Colors.goldBorder,
+    borderRadius: 14,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+  },
+  defaultBannerTitle: { color: Colors.gold, fontSize: 12, fontWeight: "700" },
+  defaultBannerSub: { color: Colors.textPrimary, fontSize: 10, opacity: 0.82, marginTop: 1 },
+  t9Area: { minHeight: 32, justifyContent: "center", alignItems: "center" },
+  t9Card: {
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.goldBorder,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+  },
+  t9Text: { color: Colors.gold, fontSize: 12, fontWeight: "600" },
+  displayWrap: { minHeight: 74, justifyContent: "center", alignItems: "center", gap: 4, marginBottom: 8 },
+  dialNumber: { color: Colors.textPrimary, fontSize: 38, fontWeight: "300", letterSpacing: 1.5 },
+  addNumLink: { color: Colors.gold, fontSize: 13, fontWeight: "600" },
+  readyHint: { color: Colors.textSecondary, fontSize: 11 },
+  grid: { gap: 14, alignItems: "center" },
+  gridRow: { flexDirection: "row", gap: 22 },
+  callRow: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 22, marginTop: 16 },
+  sideSlot: { width: 78, height: 78, alignItems: "center", justifyContent: "center" },
+  callCircle: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    backgroundColor: Colors.green,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callCircleGold: { backgroundColor: Colors.gold },
+  callText: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
+  backIcon: { color: Colors.gold, fontSize: 24 },
+  tabBar: {
+    flexDirection: "row",
+    backgroundColor: "rgba(14, 14, 18, 0.94)",
+    borderTopWidth: 1,
+    borderColor: Colors.border,
+    paddingVertical: 14,
+    position: "relative",
+  },
+  tabBtn: { flex: 1, alignItems: "center", justifyContent: "center", zIndex: 2 },
+  tabLabel: { fontSize: 11, color: Colors.textSecondary, fontWeight: "600" },
+  tabActive: { color: Colors.gold, fontWeight: "700" },
+  activePill: {
+    backgroundColor: Colors.green,
+    marginHorizontal: 16,
+    marginTop: 6,
+    borderRadius: 999,
+    paddingVertical: 8,
+    alignItems: "center",
+  },
+  activePillText: { color: "#0a0a0c", fontSize: 12, fontWeight: "700" },
+  broadcastBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginHorizontal: 14,
+    marginTop: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.goldBorder,
+    backgroundColor: "rgba(212, 175, 55, 0.16)",
+    padding: 12,
+    gap: 10,
+  },
+  broadcastEmerg: {
+    borderColor: Colors.red,
+    backgroundColor: "rgba(255, 69, 58, 0.2)",
+  },
+  broadcastTitle: { color: Colors.gold, fontSize: 11, fontWeight: "700", letterSpacing: 0.6 },
+  broadcastMsg: { color: Colors.textPrimary, fontSize: 12, marginTop: 2 },
+  dismissBtn: { padding: 6 },
+  dismissText: { color: Colors.textPrimary, fontSize: 14 },
+  termToast: {
+    marginHorizontal: 18,
+    marginTop: 6,
+    borderRadius: 10,
+    backgroundColor: Colors.redBg,
+    borderWidth: 1,
+    borderColor: Colors.red,
+    paddingVertical: 8,
+    alignItems: "center",
+  },
+  termToastText: { color: Colors.red, fontSize: 12, fontWeight: "700" },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.8)", justifyContent: "center", padding: 24 },
+  modalCard: {
+    backgroundColor: Colors.surfaceSolid,
+    borderWidth: 1,
+    borderColor: Colors.goldBorder,
+    borderRadius: 18,
+    padding: 18,
+    gap: 10,
+  },
+  modalInput: {
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 9,
     color: Colors.textPrimary,
     fontSize: 14,
   },
-  emptyText: { color: Colors.textSecondary, fontSize: 14, paddingVertical: 18, textAlign: "center" },
-  listRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
-  },
-  rowTitle: { color: Colors.textPrimary, fontSize: 16, fontWeight: "600" },
-  rowSub: { color: Colors.textSecondary, fontSize: 12 },
-  blueLink: { color: Colors.blue, fontSize: 13, fontWeight: "600" },
-  infoIcon: { color: Colors.blue, fontSize: 20, paddingHorizontal: 6 },
-  simTag: {
-    color: Colors.textSecondary,
-    fontSize: 9,
-    fontWeight: "700",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
-    borderRadius: 4,
-    paddingHorizontal: 4,
-  },
-  segMini: { flexDirection: "row", backgroundColor: Colors.surface, borderRadius: 8, padding: 2 },
-  segMiniBtn: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 6 },
-  segMiniActive: { backgroundColor: Colors.elevated },
-  segMiniText: { color: Colors.textSecondary, fontSize: 12, fontWeight: "600" },
-  favChip: { backgroundColor: Colors.surface, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, marginRight: 8 },
-  favChipText: { color: Colors.textPrimary, fontSize: 13, fontWeight: "500" },
-  sectionSub: { color: Colors.textSecondary, fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 4 },
-  groupRow: { flexDirection: "row", gap: 6 },
-  groupChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: Colors.surface },
-  groupActive: { backgroundColor: Colors.blue },
-  groupText: { color: Colors.textSecondary, fontSize: 10, fontWeight: "700" },
-  myCard: { backgroundColor: Colors.surface, borderRadius: 12, padding: 12, marginVertical: 4 },
-  scrubber: { position: "absolute", right: 2, top: 80, bottom: 16, justifyContent: "space-between", alignItems: "center", width: 18 },
-  scrubLetter: { color: Colors.blue, fontSize: 9, fontWeight: "600" },
-  keypadScreen: { flex: 1, justifyContent: "flex-end", paddingHorizontal: 26, paddingBottom: 18 },
-  keypadHeader: { position: "absolute", top: 10, left: 20, right: 20, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  keypadHeaderTitle: { color: Colors.textSecondary, fontSize: 13, fontWeight: "600" },
-  simPill: { backgroundColor: Colors.surface, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-  simPillText: { color: Colors.textPrimary, fontSize: 11, fontWeight: "600" },
-  t9Area: { minHeight: 36, justifyContent: "center", alignItems: "center" },
-  t9Card: { backgroundColor: Colors.surface, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6, alignItems: "center" },
-  t9Match: { color: Colors.textPrimary, fontSize: 13, fontWeight: "600" },
-  t9More: { color: Colors.blue, fontSize: 11, marginTop: 2 },
-  displayWrap: { minHeight: 74, justifyContent: "center", alignItems: "center", gap: 4, marginBottom: 8 },
-  dialNumber: { color: Colors.textPrimary, fontSize: 38, fontWeight: "400", letterSpacing: 1 },
-  addNumLink: { color: Colors.blue, fontSize: 14, fontWeight: "500" },
-  pastePill: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999 },
-  grid: { gap: 14, alignItems: "center" },
-  gridRow: { flexDirection: "row", gap: 22 },
-  padCircle: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    backgroundColor: "rgba(120, 120, 128, 0.2)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  padDigit: { color: "#FFFFFF", fontSize: 33, fontWeight: "400" },
-  padSub: { color: "rgba(255,255,255,0.65)", fontSize: 9, letterSpacing: 1.5, fontWeight: "700", marginTop: -3 },
-  callRow: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 22, marginTop: 14 },
-  sideSlot: { width: 78, height: 78, alignItems: "center", justifyContent: "center" },
-  callCircle: { width: 78, height: 78, borderRadius: 39, backgroundColor: Colors.green, alignItems: "center", justifyContent: "center" },
-  callCircleText: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
-  backIcon: { color: Colors.textSecondary, fontSize: 24 },
-  vmCard: { backgroundColor: Colors.surface, borderRadius: 12, padding: 12 },
-  scrubberBar: { height: 4, borderRadius: 2, backgroundColor: Colors.elevated, overflow: "hidden" },
-  scrubberFill: { width: "45%", height: "100%", backgroundColor: Colors.blue },
-  tabBar: {
-    flexDirection: "row",
-    backgroundColor: "rgba(20, 20, 22, 0.88)",
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
-    paddingTop: 10,
-    paddingBottom: Platform.OS === "ios" ? 10 : 12,
-  },
-  tabBtn: { flex: 1, alignItems: "center", justifyContent: "center" },
-  tabLabel: { fontSize: 10, color: Colors.textSecondary, fontWeight: "500" },
-  tabActive: { color: Colors.blue, fontWeight: "700" },
-  activePill: { backgroundColor: Colors.green, marginHorizontal: 16, marginTop: 6, borderRadius: 999, paddingVertical: 8, alignItems: "center" },
-  activePillText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
-  screenBanner: { backgroundColor: "#0A2540", marginHorizontal: 14, marginTop: 6, borderRadius: 12, padding: 10, borderWidth: 1, borderColor: Colors.blue },
-  bannerTitle: { color: Colors.blue, fontSize: 12, fontWeight: "700" },
-  bannerBtn: { flex: 1, paddingVertical: 7, borderRadius: 8, alignItems: "center" },
-  bannerBtnText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
-  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.72)", justifyContent: "center", padding: 24 },
-  modalCard: { backgroundColor: Colors.surface, borderRadius: 16, padding: 18, gap: 10 },
 });

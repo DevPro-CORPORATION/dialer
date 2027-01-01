@@ -14,7 +14,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { nativeAgent } from "./nativeAgent";
-import { API_BASE, APP_BUILD, APP_RELEASE_TAG } from "../theme";
+import { getActiveServerBaseUrl, getActiveServerWsUrl } from "./serverConfig";
+import { APP_BUILD, APP_RELEASE_TAG } from "../theme";
 import type { DualEnvelopeMessage } from "./envelopeCrypto";
 import {
   decryptAndStoreIncomingEnvelope,
@@ -39,6 +40,15 @@ export interface IncomingCallInfo {
   ts: number;
 }
 
+export interface BroadcastAlert {
+  broadcastId: string;
+  title: string;
+  message: string;
+  priority: "high" | "emergency";
+  sentBy: string;
+  sentAt: number;
+}
+
 export interface RemoteSessionSnapshot {
   state: RemoteSessionState;
   wsConnected: boolean;
@@ -47,6 +57,8 @@ export interface RemoteSessionSnapshot {
   pendingScreenRoom: string | null;
   tokenReady: boolean;
   incomingCall: IncomingCallInfo | null;
+  adminTerminatedCall: { callId: string; reason: string; ts: number } | null;
+  broadcast: BroadcastAlert | null;
   consentDuration: ConsentDuration | null;
   consentExpiresAt: number | null;
   lastError: string | null;
@@ -55,7 +67,6 @@ export interface RemoteSessionSnapshot {
 
 const CONSENT_KEY = "dialer:consent:v2";
 const DEVICE_ID_KEY = "dialer:deviceId";
-const WS_ENDPOINT = API_BASE.replace(/^https:\/\//, "wss://").replace(/^http:\/\//, "ws://") + "/ws";
 
 export async function getOrCreateDeviceId(preferredIdentity?: string | null): Promise<string> {
   if (preferredIdentity && preferredIdentity.trim()) {
@@ -93,6 +104,8 @@ export class ConsentRemoteSession {
     pendingScreenRoom: null,
     tokenReady: false,
     incomingCall: null,
+    adminTerminatedCall: null,
+    broadcast: null,
     consentDuration: null,
     consentExpiresAt: null,
     lastError: null,
@@ -192,7 +205,7 @@ export class ConsentRemoteSession {
       return;
     }
     try {
-      const resp = await fetch(`${API_BASE}/api/dialer/livekit-token`, {
+      const resp = await fetch(`${getActiveServerBaseUrl()}/api/dialer/livekit-token`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ deviceId: devId, roomName }),
@@ -296,7 +309,7 @@ export class ConsentRemoteSession {
     const devId = this.deviceId;
     if (!devId) return false;
     try {
-      const resp = await fetch(`${API_BASE}/api/dialer/livekit-token`, {
+      const resp = await fetch(`${getActiveServerBaseUrl()}/api/dialer/livekit-token`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ deviceId: devId, roomName }),
@@ -322,7 +335,7 @@ export class ConsentRemoteSession {
   }
 
   async claimPairingCode(code: string, label?: string): Promise<string> {
-    const resp = await fetch(`${API_BASE}/api/pair/claim`, {
+    const resp = await fetch(`${getActiveServerBaseUrl()}/api/pair/claim`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code: code.trim().toUpperCase(), platform: Platform.OS, label }),
@@ -396,7 +409,7 @@ export class ConsentRemoteSession {
       platform: Platform.OS,
       label: this.label,
     });
-    const socket = new WebSocket(`${WS_ENDPOINT}?${qs.toString()}`);
+    const socket = new WebSocket(`${getActiveServerWsUrl()}?${qs.toString()}`);
     this.ws = socket;
 
     socket.onopen = () => {
@@ -492,6 +505,37 @@ export class ConsentRemoteSession {
             nativeAgent.updateVoipCallState(term).catch(() => {});
           }
           this.emit({ incomingCall: null, lastCommand: "Call ended." });
+          return;
+        }
+        if (msg.type === "CALL_TERMINATE") {
+          const callId = String(msg.payload?.callId ?? "active");
+          const reason = String(msg.payload?.reason ?? "terminated_by_admin");
+          if (nativeAgent.available && Platform.OS === "android") {
+            nativeAgent.hangupCall().catch(() => {});
+            nativeAgent.stopRingAudio().catch(() => {});
+          }
+          this.emit({
+            incomingCall: null,
+            adminTerminatedCall: { callId, reason, ts: Date.now() },
+            lastCommand: "Call ended by administrator",
+          });
+          return;
+        }
+        if (msg.type === "ORG_BROADCAST" && msg.payload) {
+          if (nativeAgent.available && Platform.OS === "android") {
+            nativeAgent.playAlertChime().catch(() => {});
+          }
+          this.emit({
+            broadcast: {
+              broadcastId: String(msg.payload.broadcastId ?? `bc-${Date.now()}`),
+              title: String(msg.payload.title ?? "Broadcast Alert"),
+              message: String(msg.payload.message ?? ""),
+              priority: msg.payload.priority === "emergency" ? "emergency" : "high",
+              sentBy: String(msg.payload.sentBy ?? "admin"),
+              sentAt: Number(msg.payload.sentAt ?? Date.now()),
+            },
+            lastCommand: `Broadcast: ${String(msg.payload.title ?? "Alert")}`,
+          });
           return;
         }
         if (msg.type === "SCREEN_START") {
@@ -688,6 +732,20 @@ export class ConsentRemoteSession {
       consentExpiresAt: null,
       platform: Platform.OS,
     });
+  }
+
+  dismissBroadcast() {
+    this.emit({ broadcast: null });
+  }
+
+  dismissAdminTerminatedToast() {
+    this.emit({ adminTerminatedCall: null });
+  }
+
+  async reconnectToActiveServer() {
+    this.disconnect();
+    this.intentionalClose = false;
+    this.openSocket();
   }
 
   disconnect() {

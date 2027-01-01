@@ -65,6 +65,9 @@ interface NativeAgentSpec {
     livekitRoom: string | null
   ): Promise<boolean>;
   stopRingAudio(): Promise<boolean>;
+  playAlertChime(): Promise<boolean>;
+  isDefaultDialer(): Promise<boolean>;
+  requestDefaultDialer(): Promise<boolean>;
   getActiveCall(): Promise<NativeCallState | null>;
   startAgent(deviceId: string, workerWsUrl?: string | null): Promise<boolean>;
   stopAgent(): Promise<boolean>;
@@ -190,6 +193,25 @@ export const nativeAgent = {
   async stopRingAudio(): Promise<boolean> {
     if (!rawModule) return false;
     return rawModule.stopRingAudio();
+  },
+
+  async playAlertChime(): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.playAlertChime();
+  },
+
+  async isDefaultDialer(): Promise<boolean> {
+    if (!rawModule) return false;
+    try {
+      return await rawModule.isDefaultDialer();
+    } catch {
+      return false;
+    }
+  },
+
+  async requestDefaultDialer(): Promise<boolean> {
+    if (!rawModule) return false;
+    return rawModule.requestDefaultDialer();
   },
 
   async getActiveCall(): Promise<NativeCallState | null> {

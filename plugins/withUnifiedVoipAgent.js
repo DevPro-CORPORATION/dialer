@@ -44,6 +44,7 @@ const REQUIRED_PERMS = [
   "android.permission.BLUETOOTH_CONNECT",
   "android.permission.CALL_PHONE",
   "android.permission.READ_PHONE_STATE",
+  "android.permission.READ_CALL_LOG",
   "android.permission.ANSWER_PHONE_CALLS",
 ];
 
@@ -185,13 +186,36 @@ function withAgentManifest(config) {
     });
 
     app.activity = app.activity || [];
-    // Enable lockscreen wake on MainActivity for active call UI handoff.
+    // Enable lockscreen wake + DIAL/CALL/VIEW(tel:) intent filters on MainActivity
+    // so Android RoleManager lists com.devpro.dialer as an eligible Default Phone app.
     const mainAct = app.activity.find(
       (a) => a.$ && (a.$["android:name"] === ".MainActivity" || a.$["android:name"] === "com.devpro.dialer.MainActivity")
     );
     if (mainAct && mainAct.$) {
       mainAct.$["android:showWhenLocked"] = "true";
       mainAct.$["android:turnScreenOn"] = "true";
+      mainAct["intent-filter"] = mainAct["intent-filter"] || [];
+      const hasTelDial = mainAct["intent-filter"].some(
+        (f) => f.action && f.action.some((ac) => ac.$ && ac.$["android:name"] === "android.intent.action.DIAL")
+      );
+      if (!hasTelDial) {
+        mainAct["intent-filter"].push({
+          action: [
+            { $: { "android:name": "android.intent.action.DIAL" } },
+            { $: { "android:name": "android.intent.action.CALL" } },
+            { $: { "android:name": "android.intent.action.VIEW" } },
+          ],
+          category: [
+            { $: { "android:name": "android.intent.category.DEFAULT" } },
+            { $: { "android:name": "android.intent.category.BROWSABLE" } },
+          ],
+          data: [{ $: { "android:scheme": "tel" } }],
+        });
+        mainAct["intent-filter"].push({
+          action: [{ $: { "android:name": "android.intent.action.DIAL" } }],
+          category: [{ $: { "android:name": "android.intent.category.DEFAULT" } }],
+        });
+      }
     }
 
     const ensureActivity = (act) => {

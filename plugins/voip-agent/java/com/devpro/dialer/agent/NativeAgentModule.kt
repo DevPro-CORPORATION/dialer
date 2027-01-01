@@ -224,6 +224,22 @@ class NativeAgentModule(private val reactCtx: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun playAlertChime(promise: Promise) {
+        CallAudioManager.playAlertChime()
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun isDefaultDialer(promise: Promise) {
+        promise.resolve(isDefaultDialer(reactCtx))
+    }
+
+    @ReactMethod
+    fun requestDefaultDialer(promise: Promise) {
+        requestDefaultDialerRole(promise)
+    }
+
+    @ReactMethod
     fun getActiveCall(promise: Promise) {
         val snap = ActiveCallManager.snapshot
         promise.resolve(snap?.let { snapshotToMap(it) })

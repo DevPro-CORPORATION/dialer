@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { MorphCallSurface, WaveformRing } from "../lib/motion";
 import { nativeAgent } from "../services/nativeAgent";
 import { formatDuration } from "../services/phoneStore";
 import { Colors } from "../theme";
@@ -71,6 +72,7 @@ export function ActiveCallView({
 
   return (
     <SafeAreaView style={styles.root}>
+      <MorphCallSurface>
       {/* Top Bar: Recording (top-left) · Minimize · (i) Info (top-right) */}
       <View style={styles.topRow}>
         <TouchableOpacity
@@ -89,8 +91,9 @@ export function ActiveCallView({
         </TouchableOpacity>
       </View>
 
-      {/* Contact Poster Header */}
+      {/* Contact Poster Header + Live Gold Waveform Ring */}
       <View style={styles.header}>
+        <WaveformRing active={!held} muted={muted} size={126} />
         <Text style={styles.timer}>
           {held ? "HOLD · " : ""}
           {formatDuration(elapsedSec)} · SIM {simLine}
@@ -166,6 +169,7 @@ export function ActiveCallView({
           <Text style={styles.endLabel}>End</Text>
         </TouchableOpacity>
       </View>
+      </MorphCallSurface>
     </SafeAreaView>
   );
 }
@@ -203,7 +207,7 @@ function GridBtn({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#081713", justifyContent: "space-between", paddingHorizontal: 22 },
+  root: { flex: 1, backgroundColor: Colors.obsidian, justifyContent: "space-between", paddingHorizontal: 22 },
   topRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingTop: 12 },
   topPill: {
     paddingHorizontal: 12,
@@ -233,12 +237,14 @@ const styles = StyleSheet.create({
     width: "30%",
     aspectRatio: 1,
     borderRadius: 999,
-    backgroundColor: "rgba(120,120,128,0.28)",
+    backgroundColor: "rgba(255,255,255,0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
     alignItems: "center",
     justifyContent: "center",
     padding: 6,
   },
-  gridBtnActive: { backgroundColor: "#FFFFFF" },
+  gridBtnActive: { backgroundColor: Colors.gold, borderColor: Colors.goldBright },
   gridLabel: { color: "#FFFFFF", fontSize: 14, fontWeight: "600" },
   gridSub: { color: "rgba(255,255,255,0.6)", fontSize: 9, textAlign: "center", marginTop: 2 },
   dtmfWrap: { alignItems: "center", gap: 10 },

@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { API_BASE } from "../theme";
+import { getActiveServerBaseUrl } from "./serverConfig";
 
 export type TrustStatus = "VERIFIED" | "UNKNOWN" | "SPAM";
 
@@ -32,7 +32,7 @@ export async function lookupCallerId(rawNumber: string): Promise<CallerIdResult>
   }
 
   try {
-    const resp = await fetch(`${API_BASE}/api/caller-id?number=${encodeURIComponent(number)}`);
+    const resp = await fetch(`${getActiveServerBaseUrl()}/api/caller-id?number=${encodeURIComponent(number)}`);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = (await resp.json()) as {
       number: string;
@@ -74,7 +74,7 @@ export async function reportCaller(
   action: "spam" | "safe",
   reporterId?: string
 ): Promise<CallerIdResult> {
-  const resp = await fetch(`${API_BASE}/api/caller-id/report`, {
+  const resp = await fetch(`${getActiveServerBaseUrl()}/api/caller-id/report`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ number: number.trim(), action, reporterId }),
@@ -94,7 +94,7 @@ export async function registerPublicUser(
   secretPin: string,
   ed25519PubKey: string
 ): Promise<string> {
-  const resp = await fetch(`${API_BASE}/api/register`, {
+  const resp = await fetch(`${getActiveServerBaseUrl()}/api/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ inviteCode: inviteCode.trim(), secretPin, ed25519PubKey }),
@@ -112,7 +112,7 @@ export async function getSavedIdentity(): Promise<string | null> {
 }
 
 export async function checkWorkerHealth(): Promise<{ ok: boolean; version?: number }> {
-  const resp = await fetch(`${API_BASE}/health`);
+  const resp = await fetch(`${getActiveServerBaseUrl()}/health`);
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return resp.json();
 }

@@ -1,13 +1,14 @@
 {
   "name": "devpro-dialer",
-  "version": "1.0.17-19-FIXZS",
+  "version": "1.0.17-20-UIX60",
   "private": true,
   "main": "node_modules/expo/AppEntry.js",
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build": "npx expo export --platform android --output-dir dist"
   },
   "dependencies": {
     "@noble/ciphers": "^2.5.0",
