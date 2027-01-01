@@ -176,13 +176,20 @@ object CallAudioManager {
                     val spk = am.availableCommunicationDevices.firstOrNull {
                         it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                     }
-                    if (spk != null) am.setCommunicationDevice(spk)
+                    if (spk != null) {
+                        am.setCommunicationDevice(spk)
+                    }
+                    Unit
                 } else {
                     val ear = am.availableCommunicationDevices.firstOrNull {
                         it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
                     }
-                    if (ear != null) am.setCommunicationDevice(ear)
-                    else am.clearCommunicationDevice()
+                    if (ear != null) {
+                        am.setCommunicationDevice(ear)
+                    } else {
+                        am.clearCommunicationDevice()
+                    }
+                    Unit
                 }
             }
         } else {
